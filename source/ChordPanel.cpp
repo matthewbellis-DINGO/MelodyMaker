@@ -71,6 +71,20 @@ ChordPanel::ChordPanel()
     swapButton.onClick = [this] { showSwapMenu(); };
     addAndMakeVisible (swapButton);
 
+    lockButton.setClickingTogglesState (true);
+    lockButton.setColour (juce::TextButton::buttonColourId, panelColour.brighter (0.15f));
+    lockButton.setColour (juce::TextButton::buttonOnColourId, chordColour.darker (0.2f));
+    lockButton.setColour (juce::TextButton::textColourOffId, juce::Colours::white.withAlpha (0.7f));
+    lockButton.setColour (juce::TextButton::textColourOnId, juce::Colours::white);
+    lockButton.setTooltip ("Lock this chord: New chords keeps it and picks new chords around it");
+    lockButton.onClick = [this] {
+        chord.locked = lockButton.getToggleState();
+        lockButton.setButtonText (chord.locked ? "Locked" : "Lock");
+        if (onLockChanged)
+            onLockChanged (chord.locked);
+    };
+    addAndMakeVisible (lockButton);
+
     addButton.setTooltip ("Add the key's home chord after this one");
     duplicateButton.setTooltip ("Copy this chord, right after it");
     deleteButton.setTooltip ("Remove this chord");
@@ -128,6 +142,8 @@ void ChordPanel::showChord()
     extensionBox.setSelectedId ((int) chord.upper + 1, juce::dontSendNotification);
     octaveBox.setSelectedId (juce::jlimit (-2, 2, chord.octave) + 3, juce::dontSendNotification);
     spreadToggle.setToggleState (chord.spread, juce::dontSendNotification);
+    lockButton.setToggleState (chord.locked, juce::dontSendNotification);
+    lockButton.setButtonText (chord.locked ? "Locked" : "Lock");
 
     int lengthId = 0;
     for (int i = 0; i < 6; ++i)
@@ -272,6 +288,7 @@ void ChordPanel::resized()
     place (row2, voicingLabel, voicingBox, 160);
     place (row2, octaveLabel, octaveBox, 70);
     spreadToggle.setBounds (row2.removeFromLeft (90).withTrimmedTop (16).withHeight (26));
+    lockButton.setBounds (row2.removeFromLeft (80).withTrimmedTop (16).withHeight (26));
 
     auto buttons = row2.withTrimmedTop (16).withHeight (26);
     deleteButton.setBounds (buttons.removeFromRight (80));

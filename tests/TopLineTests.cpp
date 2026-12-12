@@ -242,3 +242,92 @@ TEST_CASE ("The chords' fingerprint changes with the chords, not their voicing",
     Chords::addLoop (longer);
     CHECK (Chords::fingerprint (longer) != print);
 }
+
+//==============================================================================
+// Lock and reroll
+
+TEST_CASE ("New melody keeps locked bars note for note", "[melody][topline][lock]")
+{
+    auto chords = progression (0, 1, { chord (9, Chords::Quality::minor), chord (5, Chords::Quality::major), chord (0, Chords::Quality::major), chord (7, Chords::Quality::major) });
+    REQUIRE (Chords::addLoop (chords)); // 8 bars
+
+    for (juce::int64 seed = 1; seed <= 60; ++seed)
+    {
+        Engine::Settings s;
+        s.busyness = (float) (seed % 5) / 4.0f;
+        auto first = TopLine::write (s, chords, seed);
+        first.lockedBars = { 1, 6 };
+
+        const auto second = TopLine::write (s, chords, seed + 500, &first);
+        CHECK (second.lockedBars == first.lockedBars);
+
+        const auto inBar = [] (const Engine::Melody& m, int bar) {
+            std::vector<std::pair<int, int>> notes;
+            for (const auto& n : m.notes)
+                if (n.start / Engine::stepsPerBar == bar)
+                    notes.push_back ({ n.start, n.pitch });
+            return notes;
+        };
+        CHECK (inBar (second, 1) == inBar (first, 1));
+        CHECK (inBar (second, 6) == inBar (first, 6));
+
+        // Bar 1 is the question's ending: bar 5, the question's ending again, follows its rhythm
+        std::vector<int> rhythm1, rhythm5;
+        for (const auto& n : second.notes)
+        {
+            if (n.start / 16 == 1)
+                rhythm1.push_back (n.start % 16);
+            if (n.start / 16 == 5)
+                rhythm5.push_back (n.start % 16);
+        }
+        CHECK (rhythm1 == rhythm5);
+
+        for (size_t i = 0; i + 1 < second.notes.size(); ++i)
+            CHECK (second.notes[i].start + second.notes[i].length <= second.notes[i + 1].start); // no overlaps
+    }
+}
+
+TEST_CASE ("Locking the hook's opening bar: every phrase opens with it", "[melody][topline][lock]")
+{
+    auto chords = progression (0, 1, { chord (0, Chords::Quality::major), chord (0, Chords::Quality::major), chord (9, Chords::Quality::minor), chord (9, Chords::Quality::minor) });
+    REQUIRE (Chords::addLoop (chords)); // C C Am Am, twice
+    Engine::Settings s;
+
+    auto first = TopLine::write (s, chords, 3);
+    // Lock the second phrase's opening bar (index 2, over Am): every other phrase now opens with it
+    first.lockedBars = { 2 };
+    const auto second = TopLine::write (s, chords, 77, &first);
+
+    const auto starts = [&] (int bar) {
+        std::vector<int> result;
+        for (const auto& n : second.notes)
+            if (n.start / 16 == bar)
+                result.push_back (n.start % 16);
+        return result;
+    };
+    CHECK (starts (0) == starts (2));
+    CHECK (starts (4) == starts (2));
+    CHECK (starts (6) == starts (2));
+}
+
+TEST_CASE ("Without chords, locked bars are kept too", "[melody][lock]")
+{
+    Engine::Settings s;
+    s.bars = 4;
+    auto old = Engine::generate (s, 1);
+    old.lockedBars = { 2 };
+    auto fresh = Engine::generate (s, 2);
+    Engine::keepLockedBars (fresh, old);
+
+    CHECK (fresh.lockedBars == std::vector<int> { 2 });
+    std::vector<Engine::Note> a, b;
+    for (const auto& n : old.notes)
+        if (n.start / 16 == 2)
+            a.push_back ({ n.start, 0, n.pitch, n.velocity });
+    for (const auto& n : fresh.notes)
+        if (n.start / 16 == 2)
+            b.push_back ({ n.start, 0, n.pitch, n.velocity });
+    CHECK ((a == b));
+    for (size_t i = 0; i + 1 < fresh.notes.size(); ++i)
+        CHECK (fresh.notes[i].start + fresh.notes[i].length <= fresh.notes[i + 1].start);
+}

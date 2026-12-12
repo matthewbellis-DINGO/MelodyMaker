@@ -73,6 +73,9 @@ namespace TopLine
             bool strong = false;   // must be a chord note
             bool phraseEnd = false;
             int harmony = 0;       // index into the chords
+            int bar = 0, phrase = 0;
+            bool fixed = false;    // from a locked bar: kept exactly
+            int pitch = 60, velocity = 100;
         };
 
         struct Harmony
@@ -195,7 +198,7 @@ namespace TopLine
         return result;
     }
 
-    Engine::Melody write (const Engine::Settings& settings, const Chords::Progression& chords, juce::int64 seed)
+    Engine::Melody write (const Engine::Settings& settings, const Chords::Progression& chords, juce::int64 seed, const Engine::Melody* keep)
     {
         Engine::Melody melody;
         melody.settings = settings;
@@ -271,59 +274,139 @@ namespace TopLine
         phrases.back().role = Role::last;
         phrases.back().variant = 0;
 
-        // 3. Rhythm. One opening bar shared by every phrase (that's what makes the hook
-        //    recognisable), and a second bar each for the question and the two answers.
-        //    Sparse melodies land on beat 1 of the second bar, busier ones on beat 3.
-        const float density = 0.22f * std::pow (9.0f, busy);
-        const int cadence = busy < 0.4f ? 0 : 8;
-        const auto opening = barRhythm (density, style, true, -1, rng);
-        const std::vector<std::vector<int>> endings { barRhythm (density, style, false, cadence, rng),  // question
-                                                      barRhythm (density, style, false, cadence, rng),  // answer 1
-                                                      barRhythm (density, style, false, cadence, rng) }; // answer 2
-        const int maxLength = juce::roundToInt (juce::jmap (busy, 12.0f, 2.0f));
-
-        std::vector<Slot> slots;
-        std::vector<size_t> phraseFirstSlot;
-        for (const auto& phrase : phrases)
+        // 3. What each bar is. Every two-bar phrase opens with the same bar (that's what
+        //    makes the hook recognisable); its second bar is the question's, one of the two
+        //    answers' (they take turns), or the ending. A one-bar last phrase is its own.
+        enum Kind { opening = 0, questionEnd, answerEnd1, answerEnd2, ending, shortEnding, numKinds };
+        const int bars = juce::jmax (1, total / Engine::stepsPerBar);
+        std::vector<int> barKind ((size_t) bars, opening), barPhrase ((size_t) bars, 0);
+        for (size_t p = 0; p < phrases.size(); ++p)
         {
-            phraseFirstSlot.push_back (slots.size());
-
-            std::vector<int> starts;
+            const auto& phrase = phrases[p];
+            const auto first = (size_t) (phrase.start / Engine::stepsPerBar);
+            barPhrase[first] = (int) p;
             if (phrase.steps <= Engine::stepsPerBar)
             {
-                if (endings[1].front() != 0)
-                    starts.push_back (phrase.start); // a one-bar ending: the answer's landing bar, from beat 1
-                for (int s : endings[1])
-                    starts.push_back (phrase.start + s);
+                barKind[first] = shortEnding;
+                continue;
             }
-            else
+            barPhrase[first + 1] = (int) p;
+            barKind[first + 1] = phrase.role == Role::question ? questionEnd
+                               : phrase.role == Role::answer   ? (phrase.variant == 0 ? answerEnd1 : answerEnd2)
+                                                               : ending;
+        }
+
+        // 4. Locked bars (stage 9) keep their notes exactly. The first locked bar of each
+        //    kind also stands in for that kind everywhere else, so the hook echoes it.
+        std::vector<bool> locked ((size_t) bars, false);
+        std::vector<std::vector<Engine::Note>> lockedNotes ((size_t) bars);
+        if (keep != nullptr)
+        {
+            for (int bar : keep->lockedBars)
+                if (bar >= 0 && bar < bars && ! locked[(size_t) bar])
+                {
+                    locked[(size_t) bar] = true;
+                    melody.lockedBars.push_back (bar);
+                }
+            for (const auto& note : keep->notes)
             {
-                const auto& second = phrase.role == Role::question ? endings[0] : endings[(size_t) (1 + phrase.variant)];
-                for (int s : opening)
-                    starts.push_back (phrase.start + s);
-                for (int s : second)
-                    starts.push_back (phrase.start + Engine::stepsPerBar + s);
+                const int bar = note.start / Engine::stepsPerBar;
+                if (bar >= 0 && bar < bars && locked[(size_t) bar])
+                    lockedNotes[(size_t) bar].push_back (note);
+            }
+            std::sort (melody.lockedBars.begin(), melody.lockedBars.end());
+        }
+
+        std::vector<int> sourceBar ((size_t) numKinds, -1);
+        for (int bar = 0; bar < bars; ++bar)
+            if (locked[(size_t) bar] && ! lockedNotes[(size_t) bar].empty() && sourceBar[(size_t) barKind[(size_t) bar]] < 0)
+                sourceBar[(size_t) barKind[(size_t) bar]] = bar;
+
+        // 5. Rhythm for each kind of bar: from its locked bar, or new.
+        //    Sparse melodies land on beat 1 of a phrase's second bar, busier ones on beat 3.
+        const float density = 0.22f * std::pow (9.0f, busy);
+        const int cadence = busy < 0.4f ? 0 : 8;
+        std::vector<std::vector<int>> rhythm ((size_t) numKinds);
+        rhythm[opening] = barRhythm (density, style, true, -1, rng);
+        rhythm[questionEnd] = barRhythm (density, style, false, cadence, rng);
+        rhythm[answerEnd1] = barRhythm (density, style, false, cadence, rng);
+        rhythm[answerEnd2] = barRhythm (density, style, false, cadence, rng);
+        rhythm[ending] = rhythm[answerEnd1];
+        rhythm[shortEnding] = rhythm[answerEnd1];
+        if (rhythm[shortEnding].front() != 0)
+            rhythm[shortEnding].insert (rhythm[shortEnding].begin(), 0); // a one-bar ending starts on beat 1
+
+        for (size_t kind = 0; kind < (size_t) numKinds; ++kind)
+            if (sourceBar[kind] >= 0)
+            {
+                std::vector<int> starts;
+                for (const auto& note : lockedNotes[(size_t) sourceBar[kind]])
+                    starts.push_back (note.start % Engine::stepsPerBar);
+                std::sort (starts.begin(), starts.end());
+                starts.erase (std::unique (starts.begin(), starts.end()), starts.end());
+                rhythm[kind] = starts;
             }
 
-            const int end = phrase.start + phrase.steps;
-            for (size_t i = 0; i < starts.size(); ++i)
+        // 6. The notes' slots: when, how long, and whether they must be chord notes
+        const int maxLength = juce::roundToInt (juce::jmap (busy, 12.0f, 2.0f));
+        std::vector<Slot> slots;
+        for (int bar = 0; bar < bars; ++bar)
+        {
+            const auto b = (size_t) bar;
+            if (locked[b])
+            {
+                for (const auto& note : lockedNotes[b])
+                {
+                    Slot slot;
+                    slot.start = note.start;
+                    slot.length = note.length;
+                    slot.pitch = note.pitch;
+                    slot.velocity = note.velocity;
+                    slot.fixed = true;
+                    slot.bar = bar;
+                    slot.phrase = barPhrase[b];
+                    slot.harmony = harmonyAt (note.start);
+                    slots.push_back (slot);
+                }
+                continue;
+            }
+
+            for (int offset : rhythm[(size_t) barKind[b]])
             {
                 Slot slot;
-                slot.start = starts[i];
-                slot.phraseEnd = i + 1 == starts.size();
-                const int next = slot.phraseEnd ? end : starts[i + 1];
-                slot.length = juce::jmax (1, slot.phraseEnd ? juce::jmin (16, next - slot.start) : juce::jmin (maxLength, next - slot.start));
+                slot.start = bar * Engine::stepsPerBar + offset;
+                slot.bar = bar;
+                slot.phrase = barPhrase[b];
                 slot.harmony = harmonyAt (slot.start);
-
-                const int position = slot.start % Engine::stepsPerBar;
-                const bool newChord = slots.empty() || slots.back().harmony != slot.harmony;
-                slot.strong = position == 0 || position == 8 || slot.length >= 4 || newChord || slot.phraseEnd;
                 slots.push_back (slot);
             }
         }
 
-        // 4. Pitches
-        std::vector<int> pitches (slots.size(), 60);
+        std::stable_sort (slots.begin(), slots.end(), [] (const Slot& a, const Slot& c) { return a.start < c.start; });
+        slots.erase (std::unique (slots.begin(), slots.end(), [] (const Slot& a, const Slot& c) { return a.start == c.start; }), slots.end());
+
+        for (size_t i = 0; i < slots.size(); ++i)
+        {
+            auto& slot = slots[i];
+            const auto& phrase = phrases[(size_t) slot.phrase];
+            const int next = i + 1 < slots.size() ? slots[i + 1].start : total;
+
+            if (slot.fixed)
+            {
+                slot.length = juce::jlimit (1, juce::jmax (1, next - slot.start), slot.length);
+                continue;
+            }
+
+            slot.phraseEnd = i + 1 == slots.size() || slots[i + 1].phrase != slot.phrase;
+            const int phraseEnd = phrase.start + phrase.steps;
+            slot.length = juce::jmax (1, slot.phraseEnd ? juce::jmin (16, phraseEnd - slot.start, next - slot.start)
+                                                        : juce::jmin (maxLength, next - slot.start));
+            const int position = slot.start % Engine::stepsPerBar;
+            const bool newChord = i == 0 || slots[i - 1].harmony != slot.harmony;
+            slot.strong = position == 0 || position == 8 || slot.length >= 4 || newChord || slot.phraseEnd;
+        }
+
+        // 7. Pitches
         const int home = pitchClass (key);
         const auto& scaleNotes = Engine::scaleIntervals (chords.scale);
         const int third = pitchClass (key + (contains (scaleNotes, 4) ? 4 : 3));
@@ -334,12 +417,19 @@ namespace TopLine
             return slot.strong && ! h.strongPitches.empty() ? h.strongPitches : h.weakPitches;
         };
 
-        int hookStart = -1; // the hook's first note, once written
+        // Each repeating kind's pitches, from its locked bar or the first time it's written
+        std::vector<std::vector<int>> remembered ((size_t) numKinds);
+        for (size_t kind = 0; kind < (size_t) numKinds; ++kind)
+            if (sourceBar[kind] >= 0)
+                for (const auto& note : lockedNotes[(size_t) sourceBar[kind]])
+                    remembered[kind].push_back (note.pitch);
+
+        int hookStart = remembered[opening].empty() ? -1 : remembered[opening].front(); // the hook's first note
 
         // A fresh note: near the phrase's shape, mostly by step from the last note,
         // turning back after a leap, chord notes (the triad first) on strong beats
-        const auto freshNote = [&] (size_t index, int previous, int lastMove, const Phrase& phrase) {
-            const auto& slot = slots[index];
+        const auto freshNote = [&] (const Slot& slot, int previous, int lastMove) {
+            const auto& phrase = phrases[(size_t) slot.phrase];
             const auto& h = harmonies[(size_t) slot.harmony];
             const float t = (float) (slot.start - phrase.start) / (float) juce::jmax (1, phrase.steps - 1);
             const float target = contour (phrase.role, t, base, height);
@@ -377,79 +467,66 @@ namespace TopLine
             }, rng);
         };
 
-        // The hook: the first phrase, written fresh. Later phrases bend it to their chords.
-        const size_t hookEnd = phrases.size() > 1 ? phraseFirstSlot[1] : slots.size();
+        // Bar by bar: locked notes as they are; a kind heard before comes back, bent to the
+        // chords under it (the hook, each answer); anything new is written fresh
         int previous = -1, lastMove = 0;
-        for (size_t i = 0; i < hookEnd; ++i)
+        for (size_t i = 0; i < slots.size();)
         {
-            pitches[i] = freshNote (i, previous, lastMove, phrases[0]);
-            if (i == 0)
-                hookStart = pitches[0];
-            lastMove = previous < 0 ? 0 : pitches[i] - previous;
-            previous = pitches[i];
+            const int bar = slots[i].bar;
+            size_t end = i;
+            while (end < slots.size() && slots[end].bar == bar)
+                ++end;
+
+            const auto kind = (size_t) barKind[(size_t) bar];
+            const bool repeats = kind != (size_t) ending && kind != (size_t) shortEnding;
+            auto& memory = remembered[kind];
+            const bool firstTime = memory.empty();
+
+            for (size_t k = 0; i + k < end; ++k)
+            {
+                auto& slot = slots[i + k];
+                int pitch;
+                if (slot.fixed)
+                    pitch = slot.pitch;
+                else if (repeats && ! firstTime && k < memory.size())
+                    pitch = bend (allowed (slot), memory[k], previous);
+                else
+                    pitch = freshNote (slot, previous, lastMove);
+
+                if (repeats && firstTime)
+                    memory.push_back (pitch);
+                if (kind == (size_t) opening && hookStart < 0)
+                    hookStart = pitch;
+
+                slot.pitch = pitch;
+                lastMove = previous < 0 ? 0 : pitch - previous;
+                previous = pitch;
+            }
+            i = end;
         }
 
-        size_t openingNotes = 0;
-        for (size_t i = 0; i < hookEnd; ++i)
-            if (slots[i].start < Engine::stepsPerBar)
-                ++openingNotes;
-
-        std::vector<int> answerEnding[2]; // each answer's second bar, kept so it comes back the same
-
-        for (size_t p = 1; p < phrases.size(); ++p)
+        // The very end lands home when the last chord has the home note (unless it's locked)
+        if (! slots.empty() && ! slots.back().fixed)
         {
-            const auto& phrase = phrases[p];
-            const size_t first = phraseFirstSlot[p];
-            const size_t end = p + 1 < phrases.size() ? phraseFirstSlot[p + 1] : slots.size();
-            const bool twoBars = phrase.steps > Engine::stepsPerBar;
-
-            for (size_t i = first; i < end; ++i)
+            const auto& lastHarmony = harmonies[(size_t) slots.back().harmony];
+            if (contains (lastHarmony.palette, home) && contains (lastHarmony.tones, home))
             {
-                const size_t k = i - first;
-                const bool inOpening = twoBars && k < openingNotes;
-                const bool repeatsHook = phrase.role == Role::question && k < hookEnd;
-
-                if (inOpening || repeatsHook)
-                {
-                    pitches[i] = bend (allowed (slots[i]), pitches[k], previous); // the hook again, fitted to these chords
-                }
-                else
-                {
-                    const size_t e = k - (twoBars ? openingNotes : 0);
-                    auto& kept = answerEnding[(size_t) phrase.variant];
-                    if (phrase.role == Role::answer && e < kept.size())
-                        pitches[i] = bend (allowed (slots[i]), kept[e], previous);
-                    else
-                        pitches[i] = freshNote (i, previous, lastMove, phrase);
-
-                    if (phrase.role == Role::answer && e >= kept.size())
-                        kept.push_back (pitches[i]);
-                }
-
-                lastMove = previous < 0 ? 0 : pitches[i] - previous;
-                previous = pitches[i];
+                std::vector<int> homes;
+                for (int pitch : lastHarmony.weakPitches)
+                    if (pitchClass (pitch) == home)
+                        homes.push_back (pitch);
+                const int before = slots.size() > 1 ? slots[slots.size() - 2].pitch : (int) base;
+                slots.back().pitch = nearest (homes, before);
             }
         }
 
-        // The very end lands home when the last chord has the home note
-        const auto& lastHarmony = harmonies[(size_t) slots.back().harmony];
-        if (contains (lastHarmony.palette, home) && contains (lastHarmony.tones, home))
-        {
-            std::vector<int> homes;
-            for (int pitch : lastHarmony.weakPitches)
-                if (pitchClass (pitch) == home)
-                    homes.push_back (pitch);
-            const int before = slots.size() > 1 ? pitches[pitches.size() - 2] : (int) base;
-            pitches.back() = nearest (homes, before);
-        }
-
-        for (size_t i = 0; i < slots.size(); ++i)
+        for (const auto& slot : slots)
         {
             Engine::Note note;
-            note.start = slots[i].start;
-            note.length = slots[i].length;
-            note.pitch = pitches[i];
-            note.velocity = slots[i].phraseEnd ? 90 : velocityFor (slots[i].start % Engine::stepsPerBar);
+            note.start = slot.start;
+            note.length = slot.length;
+            note.pitch = slot.pitch;
+            note.velocity = slot.fixed ? slot.velocity : slot.phraseEnd ? 90 : velocityFor (slot.start % Engine::stepsPerBar);
             melody.notes.push_back (note);
         }
         return melody;

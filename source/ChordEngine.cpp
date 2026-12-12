@@ -1294,4 +1294,149 @@ namespace Chords
         }
         return hash == 0 ? 1 : (juce::int64) hash;
     }
+    //==============================================================================
+    // Lock and reroll
+    bool hasLockedChords (const Progression& progression)
+    {
+        for (const auto& chord : progression.chords)
+            if (chord.locked)
+                return true;
+        return false;
+    }
+
+    Progression reroll (const Progression& current, const Engine::Settings& settings, juce::int64 seed)
+    {
+        Progression p = current;
+        p.seed = seed;
+
+        // Same key, scale choice and mood: stay in the scale the locked chords came from
+        const auto& old = current.settings;
+        if (! (old.key == settings.key && old.scaleChoice == settings.scaleChoice && old.mood == settings.mood))
+            p.scale = settings.scaleChoice == 0 ? Engine::scaleForMood (settings.mood, seed)
+                                                : juce::jlimit (1, Engine::numScaleChoices - 1, settings.scaleChoice);
+        p.settings = settings;
+        p.edited = true; // shaped by you: the strip shows numerals, not a library name
+        p.patternName = {};
+        p.feel = {};
+        p.variation = {};
+        p.sameShape = false;
+
+        const int n = (int) p.chords.size();
+        if (n == 0)
+            return p;
+
+        const int key = settings.key;
+        const int parent = parentIndex (p.scale);
+        const auto& scale = Engine::scaleIntervals (parent);
+        const bool minorKey = degreeOffset (scale, 2) == 3;
+        const auto colour = colourFor (settings);
+        juce::Random rng (Engine::mixSeed (seed, 7));
+
+        const auto slotOf = [key] (const Chord& chord) {
+            const auto q = chord.quality == Quality::sus2 || chord.quality == Quality::sus4 ? Quality::major : chord.quality;
+            return Slot { pitchClass (chord.root - key), q };
+        };
+
+        // What can go in: the key's own chords (no diminished or augmented), and in the
+        // plain major and minor scales the common borrowed ones, less often
+        struct Candidate
+        {
+            Slot slot;
+            float weight;
+        };
+        std::vector<Candidate> candidates;
+        for (int degree = 1; degree <= 7; ++degree)
+        {
+            const auto q = diatonicQuality (scale, degree);
+            if (q == Quality::major || q == Quality::minor)
+                candidates.push_back ({ Slot { degreeOffset (scale, degree - 1) % 12, q }, 1.0f });
+        }
+        if (isPlainParent (parent))
+            for (int offset = 0; offset < 12; ++offset)
+                for (auto q : { Quality::major, Quality::minor })
+                {
+                    const Slot s { offset, q };
+                    if (! slotInScale (scale, s) && borrowAllowed (minorKey, s))
+                        candidates.push_back ({ s, 0.3f });
+                }
+
+        // The loop to reroll: a copied loop's first loop, else the repeating pattern
+        const int loop = juce::jlimit (1, n, current.copiedLoop > 0 ? current.copiedLoop : loopLength (current));
+
+        for (int i = 0; i < loop; ++i)
+        {
+            auto& chord = p.chords[(size_t) i];
+            if (chord.locked)
+                continue;
+
+            const Slot oldSlot = slotOf (current.chords[(size_t) i]);
+            Slot previous {};
+            bool hasPrevious = false;
+            if (i > 0)
+            {
+                previous = slotOf (p.chords[(size_t) (i - 1)]);
+                hasPrevious = true;
+            }
+            else if (p.chords[(size_t) (loop - 1)].locked && loop > 1)
+            {
+                previous = slotOf (p.chords[(size_t) (loop - 1)]); // round the loop
+                hasPrevious = true;
+            }
+
+            const auto& following = p.chords[(size_t) ((i + 1) % loop)];
+            const bool hasNext = following.locked && loop > 1;
+            const Slot next = slotOf (following);
+
+            struct Option
+            {
+                Slot slot;
+                float weight;
+            };
+            std::vector<Option> options;
+            for (const auto& c : candidates)
+            {
+                float w = c.weight;
+                if (i == 0 && c.slot.offset == 0)
+                    w *= 3.0f; // loops usually start at home
+                if (hasPrevious)
+                    w *= moveWeight (previous, c.slot) * (c.slot == previous ? 0.15f : 1.0f);
+                if (hasNext)
+                    w *= moveWeight (c.slot, next) * (c.slot == next ? 0.15f : 1.0f);
+                if (c.slot == oldSlot)
+                    w *= 0.3f; // a reroll should change something
+                options.push_back ({ c.slot, w });
+            }
+
+            const auto* choice = pickWeighted (options, rng);
+            if (choice == nullptr)
+                continue;
+
+            Chord fresh;
+            fresh.root = pitchClass (key + choice->slot.offset);
+            fresh.quality = choice->slot.quality;
+            fresh.start = chord.start;
+            fresh.length = chord.length;
+            colourChord (fresh, choice->slot, colour, scale, i == 0, rng);
+            fresh.spread = colour.spread;
+            chord = fresh;
+        }
+
+        // The copies follow the first loop, apart from their own locked chords
+        for (int i = loop; i < n; ++i)
+        {
+            auto& chord = p.chords[(size_t) i];
+            if (chord.locked)
+                continue;
+            const auto& source = p.chords[(size_t) (i % loop)];
+            const int start = chord.start, length = chord.length;
+            chord = source;
+            chord.locked = false;
+            chord.start = start;
+            chord.length = length;
+        }
+
+        relayout (p);
+        revoice (p);
+        return p;
+    }
 }

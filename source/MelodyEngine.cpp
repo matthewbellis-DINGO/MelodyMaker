@@ -177,4 +177,31 @@ namespace Engine
 
         return melody;
     }
+    void keepLockedBars (Melody& fresh, const Melody& old)
+    {
+        const int bars = fresh.totalSteps() / stepsPerBar;
+        fresh.lockedBars.clear();
+        for (int bar : old.lockedBars)
+            if (bar >= 0 && bar < bars && ! fresh.isBarLocked (bar))
+                fresh.lockedBars.push_back (bar);
+        std::sort (fresh.lockedBars.begin(), fresh.lockedBars.end());
+        if (fresh.lockedBars.empty())
+            return;
+
+        std::vector<Note> notes;
+        for (const auto& note : fresh.notes)
+            if (! fresh.isBarLocked (note.start / stepsPerBar))
+                notes.push_back (note);
+        for (const auto& note : old.notes)
+            if (fresh.isBarLocked (note.start / stepsPerBar))
+                notes.push_back (note);
+
+        std::stable_sort (notes.begin(), notes.end(), [] (const Note& a, const Note& b) { return a.start < b.start; });
+        for (size_t i = 0; i < notes.size(); ++i)
+        {
+            const int next = i + 1 < notes.size() ? notes[i + 1].start : fresh.totalSteps();
+            notes[i].length = juce::jlimit (1, juce::jmax (1, next - notes[i].start), notes[i].length);
+        }
+        fresh.notes = std::move (notes);
+    }
 }

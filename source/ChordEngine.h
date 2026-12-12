@@ -25,6 +25,8 @@ namespace Chords
         int octave = 0;           // move this chord up or down, -2 to +2 octaves
         bool spread = false;      // open the voicing out (second-lowest note up an octave)
 
+        bool locked = false;      // New chords keeps it as it is (stage 9)
+
         std::vector<int> voicing; // the MIDI notes it plays, low to high
 
         bool sameHarmony (const Chord& other) const; // same root, quality, 7th and upper notes
@@ -150,6 +152,14 @@ namespace Chords
     std::vector<LibraryEntry> library();
 
     Progression generate (const Engine::Settings& settings, juce::int64 seed);
+
+    // New chords with some locked (stage 9): the locked chords stay exactly as they are,
+    // with the same number of chords and lengths. Each other chord is picked to move
+    // well from the one before it into the next locked one (the research's move weights),
+    // coloured by Style. A copied loop stays a loop: the first loop is rerolled, and the
+    // copies follow it, apart from any locked chords in them.
+    bool hasLockedChords (const Progression&);
+    Progression reroll (const Progression& current, const Engine::Settings& settings, juce::int64 seed);
 
     // Changes whenever the chords or their timing do (not their voicing): so the window
     // can tell when a melody was written over different chords. Never 0.

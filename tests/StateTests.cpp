@@ -290,6 +290,49 @@ TEST_CASE ("A new melody is written over the chords, as long as them, and saves"
     CHECK (solo.getMelody().overChords == 0);
 }
 
+TEST_CASE ("Locked chords and melody bars stay through New chords, New melody and saving", "[state][lock]")
+{
+    PluginProcessor original;
+    original.generateChords();
+    original.generateMelody();
+
+    original.setChordLocked (2, true);
+    CHECK (original.getProgression().chords[2].locked);
+    CHECK (! original.getProgression().edited); // locking isn't an edit: the name stays
+
+    original.toggleMelodyBarLock (1);
+    CHECK (original.getMelody().lockedBars == std::vector<int> { 1 });
+
+    const auto lockedChord = original.getProgression().chords[2];
+    const auto barNotes = [] (const Engine::Melody& m, int bar) {
+        std::vector<std::pair<int, int>> notes;
+        for (const auto& n : m.notes)
+            if (n.start / Engine::stepsPerBar == bar)
+                notes.push_back ({ n.start, n.pitch });
+        return notes;
+    };
+    const auto lockedBar = barNotes (original.getMelody(), 1);
+
+    original.generateChords();
+    CHECK (original.getProgression().chords[2].sameHarmony (lockedChord));
+    CHECK (original.getProgression().chords[2].locked);
+
+    original.generateMelody();
+    CHECK (barNotes (original.getMelody(), 1) == lockedBar);
+
+    juce::MemoryBlock saved;
+    original.getStateInformation (saved);
+    PluginProcessor reopened;
+    reopened.setStateInformation (saved.getData(), (int) saved.getSize());
+    CHECK (reopened.getProgression().chords[2].locked);
+    CHECK (reopened.getMelody().lockedBars == std::vector<int> { 1 });
+
+    reopened.toggleMelodyBarLock (1);
+    CHECK (reopened.getMelody().lockedBars.empty());
+    reopened.toggleMelodyBarLock (99); // past the end: ignored
+    CHECK (reopened.getMelody().lockedBars.empty());
+}
+
 TEST_CASE ("Start blank gives just the home chord", "[chords][editor]")
 {
     PluginProcessor plugin;

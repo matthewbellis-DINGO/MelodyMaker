@@ -8,6 +8,16 @@ namespace
     const juce::Colour chordColour { 0xffb48ce8 };
     const juce::Colour bassColour { 0xff6fcf97 };
     const juce::Colour twistColour { 0xffffc857 }; // borrowed chords: a small star in the strip
+
+    // A small padlock: locked chords and melody bars (stage 9)
+    void drawPadlock (juce::Graphics& g, juce::Point<float> topLeft, juce::Colour colour)
+    {
+        juce::Path shackle;
+        shackle.addCentredArc (topLeft.x + 4.0f, topLeft.y + 4.5f, 2.6f, 2.8f, 0.0f, -juce::MathConstants<float>::halfPi, juce::MathConstants<float>::halfPi, true);
+        g.setColour (colour);
+        g.strokePath (shackle, juce::PathStrokeType (1.3f));
+        g.fillRoundedRectangle (topLeft.x, topLeft.y + 4.5f, 8.0f, 6.0f, 1.2f);
+    }
     const char* noteNames[] = { "C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B" };
     const char* laneNames[] = { "Chords", "Melody", "Bass" };
     constexpr int gutterWidth = 58;
@@ -175,6 +185,11 @@ juce::String PianoRoll::getTooltip()
 {
     const auto mouse = getMouseXYRelative();
 
+    const int bar = melodyBarAt (mouse);
+    if (bar >= 0)
+        return melody.isBarLocked (bar) ? "Bar " + juce::String (bar + 1) + " is locked: New melody keeps it. Click to unlock"
+                                        : "Click to lock bar " + juce::String (bar + 1) + ": New melody keeps it. Drag to drop the melody into your DAW";
+
     if (chordStripArea.contains (mouse))
     {
         const int index = chordAt (mouse);
@@ -188,9 +203,29 @@ juce::String PianoRoll::getTooltip()
     return chords.patternName + ": " + chords.feel.toLowerCase();
 }
 
+int PianoRoll::melodyBarAt (juce::Point<int> position) const
+{
+    if (melody.isEmpty() || laneAt (position) != melodyLane || position.x < chordStripArea.getX() || chordStripArea.getWidth() <= 0)
+        return -1;
+    const int step = (int) ((float) (position.x - chordStripArea.getX()) * (float) totalSteps / (float) chordStripArea.getWidth());
+    const int bar = step / Engine::stepsPerBar;
+    return bar < melody.totalSteps() / Engine::stepsPerBar ? bar : -1;
+}
+
 void PianoRoll::mouseUp (const juce::MouseEvent& e)
 {
-    if (! e.mouseWasDraggedSinceMouseDown() && onChordClicked != nullptr)
+    if (e.mouseWasDraggedSinceMouseDown())
+        return;
+
+    const int bar = melodyBarAt (e.getPosition());
+    if (bar >= 0)
+    {
+        if (onMelodyBarClicked != nullptr)
+            onMelodyBarClicked (bar);
+        return;
+    }
+
+    if (onChordClicked != nullptr)
         onChordClicked (chordAt (e.getPosition()));
 }
 
@@ -273,6 +308,10 @@ void PianoRoll::paint (juce::Graphics& g)
         g.setColour (juce::Colours::white.withAlpha (0.9f));
         g.setFont (juce::Font (juce::FontOptions (13.0f, juce::Font::bold)));
         g.drawFittedText (Chords::name (chord), text, juce::Justification::centred, 1, 0.7f);
+
+        // Locked: New chords keeps it
+        if (chord.locked && box.getWidth() >= 18.0f)
+            drawPadlock (g, { box.getX() + 4.0f, box.getY() + 3.0f }, juce::Colours::white.withAlpha (0.85f));
 
         // A twist: a chord borrowed from outside the key
         if (box.getWidth() >= 18.0f && Chords::isBorrowed (chord, chords.settings.key, chords.scale))
@@ -374,6 +413,15 @@ void PianoRoll::paintLane (juce::Graphics& g, const LaneArea& l) const
     }
     else if (l.lane == melodyLane)
     {
+        // Locked bars: shaded, with a padlock
+        for (int bar : melody.lockedBars)
+        {
+            const float x = stepX (bar * Engine::stepsPerBar);
+            g.setColour (juce::Colours::white.withAlpha (0.07f));
+            g.fillRect (juce::Rectangle<float> (x, (float) grid.getY(), stepX ((bar + 1) * Engine::stepsPerBar) - x, (float) grid.getHeight()));
+            drawPadlock (g, { x + 4.0f, (float) grid.getY() + 3.0f }, colour.brighter (0.3f));
+        }
+
         for (const auto& note : melody.notes)
             drawNote (note.start, note.length, note.pitch, 0.55f + 0.45f * (float) note.velocity / 127.0f);
     }

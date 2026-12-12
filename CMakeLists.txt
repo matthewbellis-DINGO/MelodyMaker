@@ -93,7 +93,7 @@ juce_add_plugin("${PROJECT_NAME}"
     # An instrument: it loads on a track like a synth and plays its own preview sound
     IS_SYNTH TRUE
     NEEDS_MIDI_INPUT TRUE
-    NEEDS_MIDI_OUTPUT FALSE
+    NEEDS_MIDI_OUTPUT TRUE # the preview also goes out as MIDI, to play a synth after it (4OSC, say)
     IS_MIDI_EFFECT FALSE
 
     # Change me!

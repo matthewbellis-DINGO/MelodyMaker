@@ -762,3 +762,81 @@ TEST_CASE ("Copy loop adds the loop again, or doubles everything", "[chords][cop
     CHECK (! Chords::addLoop (p));
     CHECK (p.chords.size() == 32);
 }
+
+//==============================================================================
+// Lock and reroll
+
+TEST_CASE ("New chords keeps locked chords and rerolls the rest", "[chords][lock]")
+{
+    int changedSomewhere = 0, runs = 0;
+    for (juce::int64 seed = 1; seed <= 300; ++seed)
+    {
+        const auto settings = makeSettings (4, (int) seed % 12, (int) seed % Engine::numScaleChoices, (int) seed % 3, (int) seed % 4);
+        auto p = Chords::generate (settings, seed);
+        const int lockAt = (int) (seed % (juce::int64) p.chords.size());
+        p.chords[(size_t) lockAt].locked = true;
+        p.chords[(size_t) lockAt].octave = 1; // an override that must survive too
+
+        const auto rerolled = Chords::reroll (p, settings, seed + 1000);
+        ++runs;
+
+        REQUIRE (rerolled.chords.size() == p.chords.size());
+        const auto& kept = rerolled.chords[(size_t) lockAt];
+        CHECK (kept.locked);
+        CHECK (kept.sameHarmony (p.chords[(size_t) lockAt]));
+        CHECK (kept.octave == 1);
+
+        bool changed = false;
+        for (size_t i = 0; i < p.chords.size(); ++i)
+        {
+            CHECK (rerolled.chords[i].start == p.chords[i].start);
+            CHECK (rerolled.chords[i].length == p.chords[i].length);
+            changed = changed || ! rerolled.chords[i].sameHarmony (p.chords[i]);
+        }
+        changedSomewhere += changed ? 1 : 0;
+        CHECK (rerolled.edited);
+        CHECK (Chords::fingerprint (rerolled) != 0);
+    }
+    CHECK (changedSomewhere > runs * 9 / 10); // a reroll nearly always changes something
+}
+
+TEST_CASE ("A reroll stays a loop, and copies keep their own locked twists", "[chords][lock]")
+{
+    const auto settings = makeSettings (4, 0, 1, 0);
+    auto p = Chords::generate (settings, 21);
+    REQUIRE (Chords::addLoop (p)); // 8 chords: the loop twice
+    p.chords[1].locked = true;                                   // in the loop
+    p.chords[7].root = 10;                                       // a twist (Bb) near the end...
+    p.chords[7].quality = Chords::Quality::major;
+    p.chords[7].locked = true;                                   // ...locked
+
+    for (juce::int64 seed = 1; seed <= 50; ++seed)
+    {
+        const auto r = Chords::reroll (p, settings, seed);
+        REQUIRE (r.chords.size() == 8);
+        CHECK (r.chords[1].sameHarmony (p.chords[1]));
+        CHECK (r.chords[7].sameHarmony (p.chords[7]));
+        for (size_t i = 4; i < 7; ++i)
+            CHECK (r.chords[i].sameHarmony (r.chords[i - 4])); // the copy follows the new loop
+        CHECK (r.copiedLoop == 4);
+    }
+}
+
+TEST_CASE ("Rerolled chords fit the key", "[chords][lock]")
+{
+    CHECK (countFailures ([] (const Chords::Progression& generated) {
+        auto p = generated;
+        p.chords[0].locked = true;
+        const auto r = Chords::reroll (p, p.settings, p.seed + 1);
+        for (size_t i = 1; i < r.chords.size(); ++i)
+        {
+            const auto& c = r.chords[i];
+            if (c.quality == Chords::Quality::diminished || c.quality == Chords::Quality::augmented)
+                return false;
+            // In the scale, or one of the common borrowed chords in plain major/minor
+            if (Chords::isBorrowed (c, r.settings.key, r.scale) && r.scale != 1 && r.scale != 5 && r.scale != 2 && r.scale != 6 && r.scale != 10)
+                return false;
+        }
+        return true;
+    }) == 0);
+}

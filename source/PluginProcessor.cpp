@@ -122,7 +122,6 @@ bool PluginProcessor::isBusesLayoutSupported (const BusesLayout& layouts) const
 void PluginProcessor::processBlock (juce::AudioBuffer<float>& buffer,
                                               juce::MidiBuffer& midiMessages)
 {
-    juce::ignoreUnused (midiMessages);
     juce::ScopedNoDenormals noDenormals;
     buffer.clear(); // an instrument: the only sound is the preview
 
@@ -163,15 +162,20 @@ void PluginProcessor::processBlock (juce::AudioBuffer<float>& buffer,
         player.stop();
     lastMode = mode;
 
+    const bool tone = previewTone.load();
     if (mode == 0)
     {
-        player.renderTail (buffer);
+        player.renderTail (buffer, tone);
         previewStep.store (-1.0);
-        return;
+    }
+    else
+    {
+        const std::array<bool, 3> lanes { laneVisible[0].load(), laneVisible[1].load(), laneVisible[2].load() };
+        previewStep.store (player.render (buffer, startStep, stepsPerSample, lanes, octaveShift(), tone));
     }
 
-    const std::array<bool, 3> lanes { laneVisible[0].load(), laneVisible[1].load(), laneVisible[2].load() };
-    previewStep.store (player.render (buffer, startStep, stepsPerSample, lanes, octaveShift()));
+    // The preview as MIDI, for a synth after this plugin. Incoming MIDI passes through too.
+    midiMessages.addEvents (player.midiOut(), 0, buffer.getNumSamples(), 0);
 }
 
 void PluginProcessor::setPreviewPlaying (bool shouldPlay)
@@ -222,6 +226,7 @@ void PluginProcessor::getStateInformation (juce::MemoryBlock& destData)
         state.setProperty ("showMelody", laneVisible[1].load(), nullptr);
         state.setProperty ("showBass", laneVisible[2].load(), nullptr);
         state.setProperty ("playWithDaw", playWithDaw.load(), nullptr);
+        state.setProperty ("previewTone", previewTone.load(), nullptr);
     }
 
     if (auto xml = state.createXml())
@@ -254,13 +259,14 @@ void PluginProcessor::setStateInformation (const void* data, int sizeInBytes)
     laneVisible[1].store ((bool) state.getProperty ("showMelody", true));
     laneVisible[2].store ((bool) state.getProperty ("showBass", true));
     playWithDaw.store ((bool) state.getProperty ("playWithDaw", true)); // from v0.0.13
+    previewTone.store ((bool) state.getProperty ("previewTone", true));  // from v0.0.14
 
     // The idea lives outside the parameters, so take it out before handing the rest back
     if (savedMelody.isValid())
         state.removeChild (savedMelody, nullptr);
     if (savedChords.isValid())
         state.removeChild (savedChords, nullptr);
-    for (auto property : { "ideaName", "showChords", "showMelody", "showBass", "playWithDaw" })
+    for (auto property : { "ideaName", "showChords", "showMelody", "showBass", "playWithDaw", "previewTone" })
         state.removeProperty (property, nullptr);
 
     apvts.replaceState (state);
@@ -281,7 +287,9 @@ void PluginProcessor::generateChords()
             seed = 1 + juce::Random::getSystemRandom().nextInt (99999);
         while (seed == progression.seed);
 
-        progression = Chords::generate (settings, seed);
+        // Locked chords stay; the rest are rerolled around them (stage 9)
+        progression = Chords::hasLockedChords (progression) ? Chords::reroll (progression, settings, seed)
+                                                            : Chords::generate (settings, seed);
         melodyName = autoName (settings, progression.scale, seed);
     }
 
@@ -376,6 +384,33 @@ void PluginProcessor::deleteChord (int index)
     });
 }
 
+void PluginProcessor::setChordLocked (int index, bool locked)
+{
+    chordsEdited ([&] (Chords::Progression& p) {
+        if (juce::isPositiveAndBelow (index, (int) p.chords.size()))
+            p.chords[(size_t) index].locked = locked;
+    }, false); // locking isn't an edit: the progression keeps its name
+}
+
+void PluginProcessor::toggleMelodyBarLock (int bar)
+{
+    {
+        const juce::ScopedLock lock (melodyLock);
+        if (melody.isEmpty() || bar < 0 || bar >= melody.totalSteps() / Engine::stepsPerBar)
+            return;
+
+        auto& bars = melody.lockedBars;
+        if (melody.isBarLocked (bar))
+            bars.erase (std::remove (bars.begin(), bars.end(), bar), bars.end());
+        else
+            bars.insert (std::upper_bound (bars.begin(), bars.end(), bar), bar);
+    }
+
+    rebuildPreview();
+    ideaChanged.sendChangeMessage();
+    updateHostDisplay (juce::AudioProcessorListener::ChangeDetails().withNonParameterStateChanged (true));
+}
+
 bool PluginProcessor::copyLoop (bool everything)
 {
     bool copied = false;
@@ -397,14 +432,17 @@ void PluginProcessor::generateMelody()
             seed = 1 + juce::Random::getSystemRandom().nextInt (99999);
         while (seed == melody.seed);
 
+        // Locked bars stay note for note (stage 9)
+        const auto previous = melody;
         if (! progression.isEmpty())
         {
             // Over the chords: as long as they are, in their key and scale, fitted to each chord
-            melody = TopLine::write (settings, progression, seed);
+            melody = TopLine::write (settings, progression, seed, previous.lockedBars.empty() ? nullptr : &previous);
         }
         else
         {
             melody = Engine::generate (settings, seed);
+            Engine::keepLockedBars (melody, previous);
         }
         melody.settings = settings;
         melodyName = autoName (melody);
@@ -496,6 +534,12 @@ juce::ValueTree PluginProcessor::melodyToTree (const Engine::Melody& m)
     tree.setProperty ("lowestPitch", m.lowestPitch, nullptr);
     tree.setProperty ("highestPitch", m.highestPitch, nullptr);
     tree.setProperty ("steps", m.steps, nullptr);
+    {
+        juce::StringArray bars;
+        for (int bar : m.lockedBars)
+            bars.add (juce::String (bar));
+        tree.setProperty ("lockedBars", bars.joinIntoString (" "), nullptr);
+    }
     tree.setProperty ("overChords", m.overChords, nullptr);
 
     for (const auto& note : m.notes)
@@ -547,6 +591,7 @@ juce::ValueTree PluginProcessor::chordsToTree (const Chords::Progression& p)
         child.setProperty ("inversion", chord.inversion, nullptr);
         child.setProperty ("octave", chord.octave, nullptr);
         child.setProperty ("spread", chord.spread, nullptr);
+        child.setProperty ("locked", chord.locked, nullptr);
         child.setProperty ("voicing", voicing.joinIntoString (" "), nullptr);
         tree.appendChild (child, nullptr);
     }
@@ -591,6 +636,7 @@ Chords::Progression PluginProcessor::treeToChords (const juce::ValueTree& tree)
         chord.inversion = child.getProperty ("inversion", -1);
         chord.octave = child.getProperty ("octave", 0);
         chord.spread = child.getProperty ("spread", false);
+        chord.locked = child.getProperty ("locked", false); // from v0.0.14
 
         for (const auto& token : juce::StringArray::fromTokens (child.getProperty ("voicing").toString(), " ", {}))
             if (token.isNotEmpty())
@@ -618,6 +664,9 @@ Engine::Melody PluginProcessor::treeToMelody (const juce::ValueTree& tree)
     m.lowestPitch = tree.getProperty ("lowestPitch", 55);
     m.highestPitch = tree.getProperty ("highestPitch", 79);
     m.steps = tree.getProperty ("steps", 0);                               // from v0.0.12 (stage 7)
+    for (const auto& token : juce::StringArray::fromTokens (tree.getProperty ("lockedBars").toString(), " ", {})) // from v0.0.14
+        if (token.isNotEmpty())
+            m.lockedBars.push_back (token.getIntValue());
     m.overChords = (juce::int64) tree.getProperty ("overChords", juce::int64 (0));
 
     for (const auto& child : tree)

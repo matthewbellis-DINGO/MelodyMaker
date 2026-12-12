@@ -49,7 +49,7 @@ private:
 
     juce::TextButton newChordsButton { "New chords" }, startBlankButton { "Start blank" }, newMelodyButton { "New melody" };
     juce::TextButton soulButton { "Soul colour" };
-    juce::TextButton playButton, withDawButton { "With DAW" };
+    juce::TextButton playButton, withDawButton { "With DAW" }, toneButton { "Tone" };
     juce::TextButton copyLoopButton;
     juce::TextEditor nameEditor;
     DragButton dragChords { "Drag chords", "Drag onto a track to drop the chords in as a MIDI clip" };

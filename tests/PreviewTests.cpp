@@ -127,3 +127,68 @@ TEST_CASE ("With DAW is saved with the project", "[preview][state]")
     reopened.setStateInformation (saved.getData(), (int) saved.getSize());
     CHECK (! reopened.isPlayWithDaw());
 }
+
+TEST_CASE ("The preview goes out as MIDI, and every note it starts it ends", "[preview][midi]")
+{
+    PluginProcessor plugin;
+    CHECK (plugin.producesMidi());
+    plugin.prepareToPlay (48000.0, 512);
+    plugin.generateChords();
+    plugin.generateMelody();
+    plugin.setPreviewTone (false); // MIDI only: for a synth after the plugin
+    plugin.setPreviewPlaying (true);
+
+    juce::AudioBuffer<float> buffer (2, 512);
+    std::array<int, 128> held {};
+    int noteOns = 0, problems = 0;
+    float peak = 0.0f;
+    const auto run = [&] (int blocks) {
+        for (int i = 0; i < blocks; ++i)
+        {
+            juce::MidiBuffer midi;
+            plugin.processBlock (buffer, midi);
+            peak = juce::jmax (peak, buffer.getMagnitude (0, buffer.getNumSamples()));
+            for (const auto meta : midi)
+            {
+                const auto message = meta.getMessage();
+                const auto note = (size_t) message.getNoteNumber();
+                if (message.isNoteOn())
+                {
+                    ++noteOns;
+                    problems += held[note]++ > 0 ? 1 : 0; // started twice
+                }
+                else if (message.isNoteOff())
+                {
+                    problems += held[note]-- <= 0 ? 1 : 0; // ended but never started
+                }
+            }
+        }
+    };
+
+    run (200);
+    plugin.generateMelody(); // a new idea mid-play
+    run (100);
+    plugin.setLaneVisible (0, false);
+    run (100);
+    plugin.setPreviewPlaying (false);
+    run (5);
+
+    CHECK (noteOns > 0);
+    CHECK (problems == 0);
+    CHECK (peak == 0.0f); // Tone off: no sound of its own
+    for (int count : held)
+        CHECK (count == 0); // nothing left hanging
+}
+
+TEST_CASE ("The Tone switch is saved with the project", "[preview][state]")
+{
+    PluginProcessor original;
+    CHECK (original.isPreviewTone()); // on by default
+    original.setPreviewTone (false);
+
+    juce::MemoryBlock saved;
+    original.getStateInformation (saved);
+    PluginProcessor reopened;
+    reopened.setStateInformation (saved.getData(), (int) saved.getSize());
+    CHECK (! reopened.isPreviewTone());
+}

@@ -14,6 +14,7 @@ public:
 
     std::function<void (const Chords::Chord&)> onChange;
     std::function<void()> onAddAfter, onDuplicate, onDelete, onClose;
+    std::function<void (bool locked)> onLockChanged;
 
     void paint (juce::Graphics&) override;
     void resized() override;
@@ -36,6 +37,7 @@ private:
     juce::ToggleButton spreadToggle { "Spread" };
     juce::TextButton addButton { "Add after" }, duplicateButton { "Duplicate" }, deleteButton { "Delete" }, closeButton { "Done" };
     juce::TextButton swapButton;
+    juce::TextButton lockButton { "Lock" };
     juce::Rectangle<int> titleArea;
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (ChordPanel)

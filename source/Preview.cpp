@@ -116,7 +116,42 @@ namespace Preview
     {
         synth.setCurrentPlaybackSampleRate (sampleRate);
         midi.ensureSize ((size_t) juce::jmax (4096, maxBlockSize * 4));
+        outgoing.ensureSize ((size_t) juce::jmax (4096, maxBlockSize * 4));
         stop();
+    }
+
+    // The MIDI out is one channel, so two lanes can share a pitch: it starts when the first
+    // one does and ends when the last one does
+    void Player::sendOn (int lane, int pitch, float velocity, int sample)
+    {
+        auto& isHeld = held[(size_t) lane][(size_t) pitch];
+        if (isHeld)
+            return;
+        isHeld = true;
+        if (sounding[(size_t) pitch]++ == 0)
+            outgoing.addEvent (juce::MidiMessage::noteOn (1, pitch, velocity), sample);
+    }
+
+    void Player::sendOff (int lane, int pitch, int sample)
+    {
+        auto& isHeld = held[(size_t) lane][(size_t) pitch];
+        if (! isHeld)
+            return; // never sent (playback started part-way through it)
+        isHeld = false;
+        if (--sounding[(size_t) pitch] == 0)
+            outgoing.addEvent (juce::MidiMessage::noteOff (1, pitch), sample);
+    }
+
+    void Player::endAllSent (int sample)
+    {
+        for (auto& lane : held)
+            lane.fill (false);
+        for (int pitch = 0; pitch < 128; ++pitch)
+            if (sounding[(size_t) pitch] > 0)
+            {
+                sounding[(size_t) pitch] = 0;
+                outgoing.addEvent (juce::MidiMessage::noteOff (1, pitch), sample);
+            }
     }
 
     void Player::setSequence (std::shared_ptr<const Sequence> sequence)
@@ -130,17 +165,34 @@ namespace Preview
         synth.allNotesOff (0, true);
         expectedStep = -1.0;
         lastFired = -1;
+        endSentNext = true;
     }
 
-    void Player::renderTail (juce::AudioBuffer<float>& buffer)
+    void Player::renderTail (juce::AudioBuffer<float>& buffer, bool tone)
     {
+        outgoing.clear();
+        if (endSentNext)
+        {
+            endAllSent (0);
+            endSentNext = false;
+        }
+
         midi.clear();
         synth.renderNextBlock (buffer, midi, 0, buffer.getNumSamples());
+        if (! tone)
+            buffer.clear();
     }
 
     double Player::render (juce::AudioBuffer<float>& buffer, double startStep, double stepsPerSample,
-                           const std::array<bool, 3>& lanesOn, int melodyShift)
+                           const std::array<bool, 3>& lanesOn, int melodyShift, bool tone)
     {
+        outgoing.clear();
+        if (endSentNext)
+        {
+            endAllSent (0);
+            endSentNext = false;
+        }
+
         // A new idea: let the old one's notes ring out, carry on from here with the new one
         {
             const juce::SpinLock::ScopedTryLockType scoped (lock);
@@ -148,6 +200,7 @@ namespace Preview
             {
                 current = pending;
                 synth.allNotesOff (0, true);
+                endAllSent (0);
             }
         }
 
@@ -155,15 +208,26 @@ namespace Preview
         if (expectedStep < 0.0 || std::abs (startStep - expectedStep) > 0.5)
         {
             synth.allNotesOff (0, true);
+            endAllSent (0);
             lastFired = (juce::int64) std::ceil (startStep) - 1;
         }
 
         // A lane switched off, or the Octave changed: stop those notes now
+        // (the MIDI out can't tell lanes apart, so it ends everything; the next notes carry on)
+        bool endSent = false;
         for (int lane = 0; lane < 3; ++lane)
             if (lastLanes[(size_t) lane] != lanesOn[(size_t) lane])
+            {
                 synth.allNotesOff (channelFor (lane), true);
+                endSent = true;
+            }
         if (melodyShift != lastShift)
+        {
             synth.allNotesOff (channelFor (Lane::melodyLane), true);
+            endSent = true;
+        }
+        if (endSent)
+            endAllSent (0);
         lastLanes = lanesOn;
         lastShift = melodyShift;
 
@@ -180,16 +244,28 @@ namespace Preview
                 const int sample = juce::jlimit (0, numSamples - 1, (int) (((double) step - startStep) / stepsPerSample));
                 const auto local = (size_t) (((step % total) + total) % total);
 
+                const auto pitchOf = [melodyShift] (const Sequence::Event& e) {
+                    return juce::jlimit (0, 127, e.pitch + (e.lane == Lane::melodyLane ? 12 * melodyShift : 0));
+                };
+
                 for (const auto& e : current->offs[local])
-                    midi.addEvent (juce::MidiMessage::noteOff (channelFor (e.lane), juce::jlimit (0, 127, e.pitch + (e.lane == Lane::melodyLane ? 12 * melodyShift : 0))), sample);
+                {
+                    midi.addEvent (juce::MidiMessage::noteOff (channelFor (e.lane), pitchOf (e)), sample);
+                    sendOff (e.lane, pitchOf (e), sample);
+                }
                 for (const auto& e : current->ons[local])
                     if (lanesOn[(size_t) e.lane])
-                        midi.addEvent (juce::MidiMessage::noteOn (channelFor (e.lane), juce::jlimit (0, 127, e.pitch + (e.lane == Lane::melodyLane ? 12 * melodyShift : 0)), e.velocity), sample);
+                    {
+                        midi.addEvent (juce::MidiMessage::noteOn (channelFor (e.lane), pitchOf (e), e.velocity), sample);
+                        sendOn (e.lane, pitchOf (e), e.velocity, sample);
+                    }
                 lastFired = step;
             }
         }
 
         synth.renderNextBlock (buffer, midi, 0, numSamples);
+        if (! tone)
+            buffer.clear();
 
         if (total <= 0)
             return -1.0;

@@ -54,6 +54,10 @@ namespace Engine
         int steps = 0;
         juce::int64 overChords = 0;
 
+        // Bars (from 0) that New melody keeps note for note (stage 9)
+        std::vector<int> lockedBars;
+        bool isBarLocked (int bar) const { return std::find (lockedBars.begin(), lockedBars.end(), bar) != lockedBars.end(); }
+
         int totalSteps() const { return steps > 0 ? steps : settings.bars * stepsPerBar; }
         bool isEmpty() const { return notes.empty(); }
     };
@@ -80,4 +84,8 @@ namespace Engine
     bool isInScale (int pitch, int key, int scaleIndex);
 
     Melody generate (const Settings& settings, juce::int64 seed);
+
+    // For a melody written without chords: puts old's locked bars back into fresh, note
+    // for note, trimming any note that would run into the next one
+    void keepLockedBars (Melody& fresh, const Melody& old);
 }

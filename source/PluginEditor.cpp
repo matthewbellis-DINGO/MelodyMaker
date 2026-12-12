@@ -45,7 +45,7 @@ PluginEditor::PluginEditor (PluginProcessor& p)
     loopBox.setTooltip ("How many chords play before the progression repeats");
 
     styleButton (newChordsButton, chordAccent);
-    newChordsButton.setTooltip ("Write a new chord progression with the settings above");
+    newChordsButton.setTooltip ("Write a new chord progression with the settings above. Locked chords stay as they are");
     newChordsButton.onClick = [this] {
         selectChord (-1);
         processorRef.generateChords();
@@ -77,7 +77,7 @@ PluginEditor::PluginEditor (PluginProcessor& p)
     soulAttachment = std::make_unique<ButtonAttachment> (processorRef.apvts, Params::soul, soulButton);
 
     styleButton (newMelodyButton, accent);
-    newMelodyButton.setTooltip ("Write a new melody with the settings above");
+    newMelodyButton.setTooltip ("Write a new melody with the settings above. Locked bars stay as they are (click a bar of the melody to lock it)");
     newMelodyButton.onClick = [this] { processorRef.generateMelody(); };
     addAndMakeVisible (newMelodyButton);
 
@@ -132,6 +132,16 @@ PluginEditor::PluginEditor (PluginProcessor& p)
     withDawButton.onClick = [this] { processorRef.setPlayWithDaw (withDawButton.getToggleState()); };
     addAndMakeVisible (withDawButton);
 
+    toneButton.setClickingTogglesState (true);
+    toneButton.setColour (juce::TextButton::buttonColourId, panel);
+    toneButton.setColour (juce::TextButton::buttonOnColourId, accent.darker (0.5f));
+    toneButton.setColour (juce::TextButton::textColourOffId, juce::Colours::white.withAlpha (0.6f));
+    toneButton.setColour (juce::TextButton::textColourOnId, juce::Colours::white);
+    toneButton.setToggleState (processorRef.isPreviewTone(), juce::dontSendNotification);
+    toneButton.setTooltip ("The built-in tone. The preview also goes out as MIDI: put 4OSC (or any synth) right after Melody Maker on this track to hear it play the idea, and switch Tone off");
+    toneButton.onClick = [this] { processorRef.setPreviewTone (toneButton.getToggleState()); };
+    addAndMakeVisible (toneButton);
+
     const juce::Colour laneColours[] = { chordAccent, accent, bassAccent };
     for (int lane = 0; lane < 3; ++lane)
     {
@@ -167,8 +177,10 @@ PluginEditor::PluginEditor (PluginProcessor& p)
         selectChord (count <= 1 ? -1 : juce::jmin (selectedChord, count - 2));
     };
     chordPanel.onClose = [this] { selectChord (-1); };
+    chordPanel.onLockChanged = [this] (bool locked) { processorRef.setChordLocked (selectedChord, locked); };
     addChildComponent (chordPanel);
 
+    pianoRoll.onMelodyBarClicked = [this] (int bar) { processorRef.toggleMelodyBarLock (bar); };
     pianoRoll.onDragLane = [this] (int lane) {
         startDrag (lane == PianoRoll::chordsLane ? DragKind::chords : lane == PianoRoll::melodyLane ? DragKind::melody : DragKind::bass);
     };
@@ -367,6 +379,8 @@ void PluginEditor::timerCallback()
         updatePlayButton();
     if (withDawButton.getToggleState() != processorRef.isPlayWithDaw())
         withDawButton.setToggleState (processorRef.isPlayWithDaw(), juce::dontSendNotification);
+    if (toneButton.getToggleState() != processorRef.isPreviewTone())
+        toneButton.setToggleState (processorRef.isPreviewTone(), juce::dontSendNotification);
     pianoRoll.setPlayhead (processorRef.getPreviewStep());
 
     const int octave = processorRef.octaveShift();
@@ -507,6 +521,8 @@ void PluginEditor::resized()
     playButton.setBounds (info.removeFromLeft (76));
     info.removeFromLeft (4);
     withDawButton.setBounds (info.removeFromLeft (80));
+    info.removeFromLeft (4);
+    toneButton.setBounds (info.removeFromLeft (56));
     info.removeFromLeft (10);
     showBass.setBounds (info.removeFromRight (64));
     info.removeFromRight (4);

@@ -17,7 +17,11 @@ namespace TopLine
 {
     // As long as the chords, in their key and scale. Busyness sets how many notes,
     // Mood how high and how wide, Style the rhythm (House pushes the off-beats).
-    Engine::Melody write (const Engine::Settings& settings, const Chords::Progression& chords, juce::int64 seed);
+    // With keep (stage 9): keep's locked bars stay note for note, and the first locked bar
+    // of each kind (the hook's opening, a question's or answer's ending) stands in for
+    // that kind wherever it comes back.
+    Engine::Melody write (const Engine::Settings& settings, const Chords::Progression& chords, juce::int64 seed,
+                          const Engine::Melody* keep = nullptr);
 
     // The pitch classes (0 = C) a melody note may use over a chord, and the chord's own
     // notes (triad, 7th and 9th). Over a chord with notes from outside the scale, those

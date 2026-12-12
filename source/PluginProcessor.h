@@ -53,9 +53,11 @@ public:
     void addChordAfter (int index);           // the home chord, as long as the chord before it
     void duplicateChord (int index);
     void deleteChord (int index);
+    void setChordLocked (int index, bool locked); // New chords keeps locked chords (stage 9)
     bool copyLoop (bool everything);          // Copy loop: the loop once more, or everything again
 
-    void generateMelody();                    // a new seed: over the chords when there are some (stage 7), else on its own
+    void generateMelody();                    // a new seed: over the chords when there are some (stage 7), else on its own; locked bars stay
+    void toggleMelodyBarLock (int bar);       // New melody keeps locked bars note for note (stage 9)
     Engine::Melody getMelody() const;         // a copy, safe to call from any thread
     Engine::Settings currentSettings() const; // what Generate would use right now
     int octaveShift() const;                  // the Octave setting, -3 to +3
@@ -81,6 +83,11 @@ public:
     bool isPlayWithDaw() const { return playWithDaw.load(); }
     double getPreviewStep() const { return previewStep.load(); } // where it's playing in the idea, -1 = silent
 
+    // The built-in tone (saved). The preview always goes out as MIDI too, so a synth after
+    // the plugin on the same track (4OSC, say) can play it: then the tone can go off.
+    void setPreviewTone (bool on) { previewTone.store (on); }
+    bool isPreviewTone() const { return previewTone.load(); }
+
     juce::ChangeBroadcaster ideaChanged;      // tells the window to redraw
 
 private:
@@ -101,7 +108,7 @@ private:
     std::array<std::atomic<bool>, 3> laneVisible { true, true, true }; // read by the preview, on the audio thread
 
     Preview::Player player;
-    std::atomic<bool> previewPlaying { false }, playWithDaw { true }, restartPreview { false };
+    std::atomic<bool> previewPlaying { false }, playWithDaw { true }, restartPreview { false }, previewTone { true };
     std::atomic<double> previewStep { -1.0 };
     double freeStep = 0.0; // Play's own position, in 16th steps (audio thread)
     int lastMode = 0;      // 0 silent, 1 Play, 2 with the DAW (audio thread)

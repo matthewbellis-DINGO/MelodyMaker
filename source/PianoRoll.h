@@ -20,6 +20,7 @@ public:
 
     std::function<void (int lane)> onDragLane;
     std::function<void (int chordIndex)> onChordClicked; // -1 = clicked away from the chords
+    std::function<void (int bar)> onMelodyBarClicked;    // a click on the melody lane: lock or unlock that bar
 
     void setSelectedChord (int index);
     void setPlayhead (double step); // where the preview is playing, in 16th steps; -1 = not playing
@@ -43,6 +44,7 @@ private:
     bool laneHasNotes (int lane) const;
     int laneAt (juce::Point<int> position) const;
     int chordAt (juce::Point<int> position) const; // in the chord strip or the chords lane
+    int melodyBarAt (juce::Point<int> position) const; // in the melody lane, -1 elsewhere
     void paintLane (juce::Graphics&, const LaneArea&) const;
 
     Engine::Melody melody;
