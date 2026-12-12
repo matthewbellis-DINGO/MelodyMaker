@@ -40,8 +40,19 @@ PluginEditor::PluginEditor (PluginProcessor& p)
 
     styleButton (newChordsButton, chordAccent);
     newChordsButton.setTooltip ("Write a new chord progression with the settings above");
-    newChordsButton.onClick = [this] { processorRef.generateChords(); };
+    newChordsButton.onClick = [this] {
+        selectChord (-1);
+        processorRef.generateChords();
+    };
     addAndMakeVisible (newChordsButton);
+
+    styleButton (startBlankButton, chordAccent.darker (0.3f));
+    startBlankButton.setTooltip ("Start a new progression from just the key's home chord, and build it yourself");
+    startBlankButton.onClick = [this] {
+        processorRef.startBlankChords();
+        selectChord (0);
+    };
+    addAndMakeVisible (startBlankButton);
 
     styleButton (newMelodyButton, accent);
     newMelodyButton.setTooltip ("Write a new melody with the settings above");
@@ -96,6 +107,26 @@ PluginEditor::PluginEditor (PluginProcessor& p)
         addAndMakeVisible (*toggle);
     }
 
+    // Click a chord to edit it; click it again (or Done) to close the editor
+    pianoRoll.onChordClicked = [this] (int index) { selectChord (index == selectedChord ? -1 : index); };
+
+    chordPanel.onChange = [this] (const Chords::Chord& chord) { processorRef.setChord (selectedChord, chord); };
+    chordPanel.onAddAfter = [this] {
+        processorRef.addChordAfter (selectedChord);
+        selectChord (selectedChord + 1);
+    };
+    chordPanel.onDuplicate = [this] {
+        processorRef.duplicateChord (selectedChord);
+        selectChord (selectedChord + 1);
+    };
+    chordPanel.onDelete = [this] {
+        const int count = (int) processorRef.getProgression().chords.size();
+        processorRef.deleteChord (selectedChord);
+        selectChord (count <= 1 ? -1 : juce::jmin (selectedChord, count - 2));
+    };
+    chordPanel.onClose = [this] { selectChord (-1); };
+    addChildComponent (chordPanel);
+
     pianoRoll.onDragLane = [this] (int lane) {
         startDrag (lane == PianoRoll::chordsLane ? DragKind::chords : lane == PianoRoll::melodyLane ? DragKind::melody : DragKind::bass);
     };
@@ -108,7 +139,7 @@ PluginEditor::PluginEditor (PluginProcessor& p)
 
     // Make sure that before the constructor has finished, you've set the
     // editor's size to whatever you need it to be.
-    setSize (880, 680);
+    setSize (880, 720);
 }
 
 PluginEditor::~PluginEditor()
@@ -150,6 +181,25 @@ juce::TextButton* PluginEditor::laneToggle (int lane)
     return lane == 0 ? &showChords : lane == 1 ? &showMelody : &showBass;
 }
 
+void PluginEditor::selectChord (int index)
+{
+    const auto progression = processorRef.getProgression();
+    if (! juce::isPositiveAndBelow (index, (int) progression.chords.size()))
+        index = -1;
+
+    selectedChord = index;
+    pianoRoll.setSelectedChord (index);
+
+    if (index >= 0)
+        chordPanel.setChord (progression.chords[(size_t) index], index, (int) progression.chords.size(), progression.settings.key, progression.scale);
+
+    if (chordPanel.isVisible() != (index >= 0))
+    {
+        chordPanel.setVisible (index >= 0);
+        resized();
+    }
+}
+
 void PluginEditor::changeListenerCallback (juce::ChangeBroadcaster*)
 {
     // Lane toggles follow the plugin (they're saved with the project)
@@ -170,6 +220,9 @@ void PluginEditor::changeListenerCallback (juce::ChangeBroadcaster*)
     dragMelody.setEnabled (hasMelody);
     dragChords.setEnabled (hasChords);
     dragBass.setEnabled (hasChords);
+
+    // Keep the chord editor in step (an edit, an undo by the DAW, a reopened project...)
+    selectChord (selectedChord);
 
     updateInfo();
     timerCallback();
@@ -236,7 +289,7 @@ void PluginEditor::timerCallback()
     // no longer match them.
     const auto current = processorRef.currentSettings();
     const auto& cs = shownChords.settings;
-    const bool chordsChanged = ! shownChords.isEmpty()
+    const bool chordsChanged = ! shownChords.isEmpty() && ! shownChords.edited
                             && (cs.bars != current.bars || cs.key != current.key || cs.scaleChoice != current.scaleChoice || cs.mood != current.mood);
     const bool melodyChanged = ! shownMelody.isEmpty() && ! (current == shownMelody.settings);
 
@@ -268,10 +321,11 @@ void PluginEditor::updateInfo()
     if (s.scaleChoice == 0)
         text << " (from mood)";
 
-    text << "  |  " << s.bars << " bars";
+    const int bars = (shownChords.isEmpty() ? shownMelody.totalSteps() : shownChords.totalSteps()) / Engine::stepsPerBar;
+    text << "  |  " << bars << " bars";
 
     if (! shownChords.isEmpty())
-        text << "  |  " << (int) shownChords.chords.size() << " chords";
+        text << "  |  " << (int) shownChords.chords.size() << (shownChords.edited ? " chords (edited)" : " chords");
 
     if (! shownMelody.isEmpty())
     {
@@ -295,7 +349,7 @@ void PluginEditor::paint (juce::Graphics& g)
 
     g.setColour (juce::Colours::white.withAlpha (0.6f));
     g.setFont (juce::Font (juce::FontOptions (15.0f)));
-    g.drawText (juce::String ("v") + VERSION + " - stage 6: lanes (chord editor next)", header, juce::Justification::centredLeft, false);
+    g.drawText (juce::String ("v") + VERSION + " - stage 6: lanes and chord editor", header, juce::Justification::centredLeft, false);
 }
 
 void PluginEditor::resized()
@@ -326,9 +380,11 @@ void PluginEditor::resized()
     // New chords, New melody and the idea's name
     area.removeFromTop (16);
     auto actions = area.removeFromTop (34);
-    newChordsButton.setBounds (actions.removeFromLeft (120));
-    actions.removeFromLeft (8);
-    newMelodyButton.setBounds (actions.removeFromLeft (120));
+    newChordsButton.setBounds (actions.removeFromLeft (110));
+    actions.removeFromLeft (6);
+    startBlankButton.setBounds (actions.removeFromLeft (100));
+    actions.removeFromLeft (6);
+    newMelodyButton.setBounds (actions.removeFromLeft (110));
     actions.removeFromLeft (12);
     nameEditor.setBounds (actions);
 
@@ -353,6 +409,13 @@ void PluginEditor::resized()
     showChords.setBounds (info.removeFromRight (70));
     showLabel.setBounds (info.removeFromRight (50));
     infoLabel.setBounds (info);
+
+    // The chord editor opens below the lanes when a chord is selected
+    if (chordPanel.isVisible())
+    {
+        chordPanel.setBounds (area.removeFromBottom (ChordPanel::preferredHeight));
+        area.removeFromBottom (8);
+    }
 
     area.removeFromTop (6);
     pianoRoll.setBounds (area);

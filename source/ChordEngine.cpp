@@ -221,13 +221,20 @@ namespace Chords
         return Engine::scaleIntervals (parentIndex (scale));
     }
 
+    std::vector<int> inversionOrder (const Chord& chord)
+    {
+        auto tones = intervals (chord);
+        std::sort (tones.begin(), tones.end(), [] (int a, int b) { return a % 12 < b % 12; });
+        return tones;
+    }
+
     std::vector<int> voice (const Chord& chord, const std::vector<int>& previous)
     {
         // Stack the notes in pitch order within an octave (a 9th sits next to the root),
         // so every voicing stays compact
-        auto tones = intervals (chord);
-        std::sort (tones.begin(), tones.end(), [] (int a, int b) { return a % 12 < b % 12; });
+        const auto tones = inversionOrder (chord);
         const int count = (int) tones.size();
+        const int fixedInversion = chord.inversion >= 0 ? chord.inversion % count : -1;
         std::vector<int> best;
         double bestCost = 1.0e9;
 
@@ -235,6 +242,9 @@ namespace Chords
         // from G2 to E4, stacking the rest close above it
         for (int inversion = 0; inversion < count; ++inversion)
         {
+            if (fixedInversion >= 0 && inversion != fixedInversion)
+                continue;
+
             for (int lowest = 43; lowest <= 64; ++lowest)
             {
                 if (pitchClass (lowest - chord.root - tones[(size_t) inversion]) != 0)
@@ -258,7 +268,7 @@ namespace Chords
                 if (previous.empty())
                 {
                     // First chord: root position, centred just below middle C
-                    cost += std::abs (average (notes) - 58.0) + (inversion == 0 ? 0.0 : 4.0);
+                    cost += std::abs (average (notes) - 58.0) + (inversion == 0 || fixedInversion >= 0 ? 0.0 : 4.0);
                 }
                 else
                 {
@@ -283,6 +293,77 @@ namespace Chords
         }
 
         return best;
+    }
+
+    void relayout (Progression& progression)
+    {
+        int start = 0;
+        for (auto& chord : progression.chords)
+        {
+            chord.length = juce::jmax (1, chord.length);
+            chord.start = start;
+            start += chord.length;
+        }
+    }
+
+    void revoice (Progression& progression)
+    {
+        std::vector<int> previous; // where the last chord sat before its octave and spread
+        for (auto& chord : progression.chords)
+        {
+            auto base = voice (chord, previous);
+            previous = base;
+
+            if (chord.spread && base.size() >= 3)
+            {
+                base[1] += 12;
+                std::sort (base.begin(), base.end());
+            }
+
+            const int shift = 12 * juce::jlimit (-2, 2, chord.octave);
+            for (auto& pitch : base)
+                pitch = juce::jlimit (0, 127, pitch + shift);
+
+            chord.voicing = base;
+        }
+    }
+
+    std::vector<DiatonicOption> diatonicChords (int key, int scale)
+    {
+        static const char* upper[] = { "I", "II", "III", "IV", "V", "VI", "VII" };
+        static const char* lower[] = { "i", "ii", "iii", "iv", "v", "vi", "vii" };
+        const auto& parent = Engine::scaleIntervals (parentIndex (scale));
+
+        std::vector<DiatonicOption> options;
+        for (int degree = 1; degree <= 7; ++degree)
+        {
+            const auto d = diatonicChord (parent, degree);
+            DiatonicOption option;
+            option.root = pitchClass (key + d.rootOffset);
+            option.quality = d.quality;
+
+            switch (d.quality)
+            {
+                case Quality::major: option.numeral = upper[degree - 1]; break;
+                case Quality::minor: option.numeral = lower[degree - 1]; break;
+                case Quality::diminished: option.numeral = juce::String (lower[degree - 1]) + juce::String::fromUTF8 ("\xc2\xb0"); break;
+                case Quality::augmented: option.numeral = juce::String (upper[degree - 1]) + "+"; break;
+                case Quality::sus2:
+                case Quality::sus4: option.numeral = upper[degree - 1]; break;
+            }
+            options.push_back (option);
+        }
+        return options;
+    }
+
+    Chord homeChord (int key, int scale)
+    {
+        const auto options = diatonicChords (key, scale);
+        Chord chord;
+        chord.root = options.front().root;
+        chord.quality = options.front().quality;
+        chord.length = Engine::stepsPerBar;
+        return chord;
     }
 
     int bassNote (const Chord& chord)
@@ -368,17 +449,15 @@ namespace Chords
         const int length = bars == 2 ? Engine::stepsPerBar / 2 : Engine::stepsPerBar;
         const int count = progression.totalSteps() / length;
 
-        std::vector<int> previous;
         for (int i = 0; i < count; ++i)
         {
             Chord chord = loop[(size_t) (i % (int) loop.size())];
-            chord.start = i * length;
             chord.length = length;
-            chord.voicing = voice (chord, previous);
-            previous = chord.voicing;
             progression.chords.push_back (chord);
         }
 
+        relayout (progression);
+        revoice (progression);
         return progression;
     }
 

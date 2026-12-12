@@ -19,6 +19,12 @@ namespace Chords
         Upper upper = Upper::none;
         int start = 0;            // in 16th-note steps
         int length = 16;          // in 16th-note steps
+
+        // Voicing overrides from the chord editor. Left alone, chords voice themselves smoothly.
+        int inversion = -1;       // -1 = smooth (automatic), else which chord note is lowest
+        int octave = 0;           // move this chord up or down, -2 to +2 octaves
+        bool spread = false;      // open the voicing out (second-lowest note up an octave)
+
         std::vector<int> voicing; // the MIDI notes it plays, low to high
 
         bool sameHarmony (const Chord& other) const; // same root, quality, 7th and upper notes
@@ -30,9 +36,19 @@ namespace Chords
         Engine::Settings settings; // the settings it was written with (busyness isn't used)
         int scale = 1;             // the scale actually used (From mood resolved)
         juce::int64 seed = 0;
+        bool edited = false;       // changed in the chord editor since it was written
         std::vector<Chord> chords;
 
-        int totalSteps() const { return settings.bars * Engine::stepsPerBar; }
+        // Whole bars: the end of the last chord, rounded up to a bar line.
+        // Bars is only the starting length; adding chords makes it longer.
+        int totalSteps() const
+        {
+            if (chords.empty())
+                return settings.bars * Engine::stepsPerBar;
+            const int end = chords.back().start + chords.back().length;
+            return ((end + Engine::stepsPerBar - 1) / Engine::stepsPerBar) * Engine::stepsPerBar;
+        }
+
         bool isEmpty() const { return chords.empty(); }
     };
 
@@ -42,7 +58,28 @@ namespace Chords
 
     // Chooses the notes for a chord so each note moves as little as possible from
     // the previous chord, like a keys player would. Empty previous = the first chord.
+    // Honours the chord's inversion; spread and octave are applied separately (see revoice).
     std::vector<int> voice (const Chord& chord, const std::vector<int>& previous);
+
+    // The chord's notes in pitch order within an octave: the order inversions count in
+    std::vector<int> inversionOrder (const Chord& chord);
+
+    // After an edit: chords follow each other with no gaps, and every chord is revoiced.
+    // A chord's octave and spread change only that chord; the next one still moves
+    // smoothly from where it would have been.
+    void relayout (Progression&);
+    void revoice (Progression&);
+
+    // The chords that belong to the scale, for the "In key" menu: I, ii, iii...
+    struct DiatonicOption
+    {
+        int root = 0;
+        Quality quality = Quality::major;
+        juce::String numeral; // e.g. "IV", "vi", "vii°"
+    };
+    std::vector<DiatonicOption> diatonicChords (int key, int scale);
+
+    Chord homeChord (int key, int scale); // the I (or i) chord, one bar long
 
     int bassNote (const Chord&); // the root, between C2 and B2 (MIDI 36 to 47)
 

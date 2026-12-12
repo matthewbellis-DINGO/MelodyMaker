@@ -45,6 +45,13 @@ public:
     void generateChords();                    // a new progression with the current settings
     Chords::Progression getProgression() const;
 
+    // Chord editor. Each keeps the chords back to back and revoices them smoothly.
+    void startBlankChords();                  // just the key's home chord, to build on
+    void setChord (int index, const Chords::Chord& chord);
+    void addChordAfter (int index);           // the home chord, as long as the chord before it
+    void duplicateChord (int index);
+    void deleteChord (int index);
+
     void generateMelody();                    // a new seed with the current settings (and the chords' scale)
     Engine::Melody getMelody() const;         // a copy, safe to call from any thread
     Engine::Settings currentSettings() const; // what Generate would use right now
@@ -68,6 +75,7 @@ public:
 private:
     static juce::ValueTree melodyToTree (const Engine::Melody&);
     static Engine::Melody treeToMelody (const juce::ValueTree&);
+    void chordsEdited (std::function<void (Chords::Progression&)> edit); // applies an edit, revoices, tells the window and the DAW
     static juce::ValueTree chordsToTree (const Chords::Progression&);
     static Chords::Progression treeToChords (const juce::ValueTree&);
 

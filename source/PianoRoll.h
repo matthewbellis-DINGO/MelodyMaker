@@ -17,11 +17,15 @@ public:
     void setLaneVisible (int lane, bool visible);
 
     std::function<void (int lane)> onDragLane;
+    std::function<void (int chordIndex)> onChordClicked; // -1 = clicked away from the chords
+
+    void setSelectedChord (int index);
 
     void paint (juce::Graphics&) override;
     void resized() override { updateLayout(); }
     void mouseMove (const juce::MouseEvent&) override;
     void mouseDrag (const juce::MouseEvent&) override;
+    void mouseUp (const juce::MouseEvent&) override;
 
 private:
     struct LaneArea
@@ -34,6 +38,7 @@ private:
     void updateLayout();
     bool laneHasNotes (int lane) const;
     int laneAt (juce::Point<int> position) const;
+    int chordAt (juce::Point<int> position) const; // in the chord strip or the chords lane
     void paintLane (juce::Graphics&, const LaneArea&) const;
 
     Engine::Melody melody;
@@ -44,6 +49,7 @@ private:
     std::vector<LaneArea> lanes;
     juce::Rectangle<int> barNumberArea, chordStripArea;
     int totalSteps = 64;
+    int selectedChord = -1;
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (PianoRoll)
 };

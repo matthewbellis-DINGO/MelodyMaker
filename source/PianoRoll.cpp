@@ -122,6 +122,38 @@ void PianoRoll::updateLayout()
     }
 }
 
+void PianoRoll::setSelectedChord (int index)
+{
+    if (selectedChord != index)
+    {
+        selectedChord = index;
+        repaint();
+    }
+}
+
+int PianoRoll::chordAt (juce::Point<int> position) const
+{
+    bool inChords = chordStripArea.withTop (barNumberArea.getY()).contains (position);
+    for (const auto& l : lanes)
+        if (l.lane == chordsLane && l.bounds.withTrimmedLeft (gutterWidth).contains (position))
+            inChords = true;
+
+    if (! inChords || chordStripArea.getWidth() <= 0)
+        return -1;
+
+    const int step = (int) ((float) (position.x - chordStripArea.getX()) * (float) totalSteps / (float) chordStripArea.getWidth());
+    for (size_t i = 0; i < chords.chords.size(); ++i)
+        if (step >= chords.chords[i].start && step < chords.chords[i].start + chords.chords[i].length)
+            return (int) i;
+    return -1;
+}
+
+void PianoRoll::mouseUp (const juce::MouseEvent& e)
+{
+    if (! e.mouseWasDraggedSinceMouseDown() && onChordClicked != nullptr)
+        onChordClicked (chordAt (e.getPosition()));
+}
+
 int PianoRoll::laneAt (juce::Point<int> position) const
 {
     for (const auto& l : lanes)
@@ -132,6 +164,12 @@ int PianoRoll::laneAt (juce::Point<int> position) const
 
 void PianoRoll::mouseMove (const juce::MouseEvent& e)
 {
+    if (chordStripArea.withTop (barNumberArea.getY()).contains (e.getPosition()) && chordAt (e.getPosition()) >= 0)
+    {
+        setMouseCursor (juce::MouseCursor::PointingHandCursor); // click a chord name to edit it
+        return;
+    }
+
     const int lane = laneAt (e.getPosition());
     setMouseCursor (lane >= 0 && laneHasNotes (lane) ? juce::MouseCursor::DraggingHandCursor : juce::MouseCursor::NormalCursor);
 }
@@ -165,12 +203,19 @@ void PianoRoll::paint (juce::Graphics& g)
 
     // Chord names along the top
     g.setFont (juce::Font (juce::FontOptions (13.0f, juce::Font::bold)));
-    for (const auto& chord : chords.chords)
+    for (size_t i = 0; i < chords.chords.size(); ++i)
     {
+        const auto& chord = chords.chords[i];
+        const bool isSelected = (int) i == selectedChord;
         juce::Rectangle<float> box (stepX (chord.start), (float) chordStripArea.getY(), (float) chord.length * stepWidth, (float) chordStripArea.getHeight());
         box = box.reduced (1.5f, 1.0f);
-        g.setColour (chordColour.withAlpha (0.22f));
+        g.setColour (chordColour.withAlpha (isSelected ? 0.6f : 0.22f));
         g.fillRoundedRectangle (box, 4.0f);
+        if (isSelected)
+        {
+            g.setColour (juce::Colours::white);
+            g.drawRoundedRectangle (box, 4.0f, 1.5f);
+        }
         g.setColour (juce::Colours::white.withAlpha (0.9f));
         g.drawFittedText (Chords::name (chord), box.toNearestInt().reduced (4, 0), juce::Justification::centred, 1, 0.7f);
     }
@@ -250,9 +295,9 @@ void PianoRoll::paintLane (juce::Graphics& g, const LaneArea& l) const
 
     if (l.lane == chordsLane)
     {
-        for (const auto& chord : chords.chords)
-            for (int pitch : chord.voicing)
-                drawNote (chord.start, chord.length, pitch, 0.75f);
+        for (size_t i = 0; i < chords.chords.size(); ++i)
+            for (int pitch : chords.chords[i].voicing)
+                drawNote (chords.chords[i].start, chords.chords[i].length, pitch, selectedChord < 0 || (int) i == selectedChord ? 0.8f : 0.4f);
     }
     else if (l.lane == melodyLane)
     {

@@ -3,10 +3,11 @@
 #include "PluginProcessor.h"
 #include "PianoRoll.h"
 #include "DragButton.h"
+#include "ChordPanel.h"
 
 //==============================================================================
-// Stage 6: the settings, New chords / New melody, the idea's name,
-// three drag handles, lane toggles and the lanes (chords, melody, bass).
+// Stage 6: the settings, New chords / Start blank / New melody, the idea's name,
+// three drag handles, lane toggles, the lanes, and the chord editor panel.
 class PluginEditor : public juce::AudioProcessorEditor,
                      private juce::ChangeListener,
                      private juce::Timer
@@ -32,6 +33,7 @@ private:
     void updateInfo();
     void startDrag (DragKind kind); // writes a .mid file and drags it out
     juce::TextButton* laneToggle (int lane);
+    void selectChord (int index); // -1 closes the chord editor
 
     // This reference is provided as a quick way for your editor to
     // access the processor object that created it.
@@ -41,7 +43,7 @@ private:
     juce::ComboBox barsBox, keyBox, scaleBox, moodBox, octaveBox;
     juce::Slider busynessSlider { juce::Slider::LinearHorizontal, juce::Slider::TextBoxRight };
 
-    juce::TextButton newChordsButton { "New chords" }, newMelodyButton { "New melody" };
+    juce::TextButton newChordsButton { "New chords" }, startBlankButton { "Start blank" }, newMelodyButton { "New melody" };
     juce::TextEditor nameEditor;
     DragButton dragChords { "Drag chords", "Drag onto a track to drop the chords in as a MIDI clip" };
     DragButton dragMelody { "Drag melody", "Drag onto a track to drop the melody in as a MIDI clip" };
@@ -49,6 +51,7 @@ private:
     juce::Label infoLabel, hintLabel, showLabel;
     juce::TextButton showChords { "Chords" }, showMelody { "Melody" }, showBass { "Bass" };
     PianoRoll pianoRoll;
+    ChordPanel chordPanel;
     juce::TooltipWindow tooltipWindow { this, 600 };
 
     // Attachments keep each control and its setting in sync.
@@ -60,6 +63,7 @@ private:
     Chords::Progression shownChords;
     int shownOctave = 0;
     bool isDragging = false;
+    int selectedChord = -1;
     juce::Rectangle<int> headerArea;
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (PluginEditor)

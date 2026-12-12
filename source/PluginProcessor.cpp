@@ -257,6 +257,73 @@ Chords::Progression PluginProcessor::getProgression() const
     return progression;
 }
 
+void PluginProcessor::chordsEdited (std::function<void (Chords::Progression&)> edit)
+{
+    {
+        const juce::ScopedLock lock (melodyLock);
+        edit (progression);
+        Chords::relayout (progression);
+        Chords::revoice (progression);
+        progression.edited = true;
+    }
+
+    ideaChanged.sendChangeMessage();
+    updateHostDisplay (juce::AudioProcessorListener::ChangeDetails().withNonParameterStateChanged (true));
+}
+
+void PluginProcessor::startBlankChords()
+{
+    const auto settings = currentSettings();
+    const auto seed = (juce::int64) (1 + juce::Random::getSystemRandom().nextInt (99999));
+
+    chordsEdited ([&] (Chords::Progression& p) {
+        p = {};
+        p.settings = settings;
+        p.seed = seed;
+        p.scale = settings.scaleChoice == 0 ? Engine::scaleForMood (settings.mood, seed) : settings.scaleChoice;
+        p.chords.push_back (Chords::homeChord (settings.key, p.scale));
+    });
+
+    const juce::ScopedLock lock (melodyLock);
+    melodyName = autoName (settings, progression.scale, seed);
+}
+
+void PluginProcessor::setChord (int index, const Chords::Chord& chord)
+{
+    chordsEdited ([&] (Chords::Progression& p) {
+        if (juce::isPositiveAndBelow (index, (int) p.chords.size()))
+            p.chords[(size_t) index] = chord;
+    });
+}
+
+void PluginProcessor::addChordAfter (int index)
+{
+    chordsEdited ([&] (Chords::Progression& p) {
+        auto chord = Chords::homeChord (p.settings.key, p.scale);
+        if (juce::isPositiveAndBelow (index, (int) p.chords.size()))
+            chord.length = p.chords[(size_t) index].length;
+
+        const auto position = juce::jlimit (0, (int) p.chords.size(), index + 1);
+        p.chords.insert (p.chords.begin() + position, chord);
+    });
+}
+
+void PluginProcessor::duplicateChord (int index)
+{
+    chordsEdited ([&] (Chords::Progression& p) {
+        if (juce::isPositiveAndBelow (index, (int) p.chords.size()))
+            p.chords.insert (p.chords.begin() + index + 1, p.chords[(size_t) index]);
+    });
+}
+
+void PluginProcessor::deleteChord (int index)
+{
+    chordsEdited ([&] (Chords::Progression& p) {
+        if (juce::isPositiveAndBelow (index, (int) p.chords.size()))
+            p.chords.erase (p.chords.begin() + index);
+    });
+}
+
 void PluginProcessor::generateMelody()
 {
     const auto settings = currentSettings();
@@ -383,6 +450,7 @@ juce::ValueTree PluginProcessor::chordsToTree (const Chords::Progression& p)
     tree.setProperty ("busyness", juce::roundToInt (p.settings.busyness * 100.0f), nullptr);
     tree.setProperty ("scale", p.scale, nullptr);
     tree.setProperty ("seed", p.seed, nullptr);
+    tree.setProperty ("edited", p.edited, nullptr);
 
     for (const auto& chord : p.chords)
     {
@@ -397,6 +465,9 @@ juce::ValueTree PluginProcessor::chordsToTree (const Chords::Progression& p)
         child.setProperty ("upper", (int) chord.upper, nullptr);
         child.setProperty ("start", chord.start, nullptr);
         child.setProperty ("length", chord.length, nullptr);
+        child.setProperty ("inversion", chord.inversion, nullptr);
+        child.setProperty ("octave", chord.octave, nullptr);
+        child.setProperty ("spread", chord.spread, nullptr);
         child.setProperty ("voicing", voicing.joinIntoString (" "), nullptr);
         tree.appendChild (child, nullptr);
     }
@@ -414,6 +485,7 @@ Chords::Progression PluginProcessor::treeToChords (const juce::ValueTree& tree)
     p.settings.busyness = (float) (int) tree.getProperty ("busyness", 50) / 100.0f;
     p.scale = tree.getProperty ("scale", 1);
     p.seed = (juce::int64) tree.getProperty ("seed", 0);
+    p.edited = tree.getProperty ("edited", false);
 
     for (const auto& child : tree)
     {
@@ -427,6 +499,9 @@ Chords::Progression PluginProcessor::treeToChords (const juce::ValueTree& tree)
         chord.upper = (Chords::Upper) (int) child.getProperty ("upper", 0);
         chord.start = child.getProperty ("start", 0);
         chord.length = child.getProperty ("length", 16);
+        chord.inversion = child.getProperty ("inversion", -1);
+        chord.octave = child.getProperty ("octave", 0);
+        chord.spread = child.getProperty ("spread", false);
 
         for (const auto& token : juce::StringArray::fromTokens (child.getProperty ("voicing").toString(), " ", {}))
             if (token.isNotEmpty())

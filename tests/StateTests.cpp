@@ -157,6 +157,75 @@ TEST_CASE ("Chords survive saving and reopening", "[state][chords]")
     CHECK (reopened.getMelodyName() == original.getMelodyName());
 }
 
+TEST_CASE ("Editing chords: change, add, duplicate, delete", "[chords][editor]")
+{
+    PluginProcessor plugin;
+    plugin.generateChords();
+    REQUIRE (plugin.getProgression().chords.size() == 4);
+
+    // Change chord 2 to an F major 7th, held 2 bars
+    auto chord = plugin.getProgression().chords[1];
+    chord.root = 5;
+    chord.quality = Chords::Quality::major;
+    chord.seventh = Chords::Seventh::major7;
+    chord.length = 32;
+    plugin.setChord (1, chord);
+
+    auto p = plugin.getProgression();
+    CHECK (Chords::name (p.chords[1]) == "Fmaj7");
+    CHECK (p.chords[2].start == p.chords[1].start + 32); // the rest move along
+    CHECK (p.totalSteps() == 5 * Engine::stepsPerBar);
+    CHECK (p.edited);
+
+    plugin.addChordAfter (3);
+    plugin.duplicateChord (0);
+    p = plugin.getProgression();
+    REQUIRE (p.chords.size() == 6);
+    CHECK (p.chords[1].sameHarmony (p.chords[0]));
+
+    plugin.deleteChord (0);
+    CHECK (plugin.getProgression().chords.size() == 5);
+}
+
+TEST_CASE ("Start blank gives just the home chord", "[chords][editor]")
+{
+    PluginProcessor plugin;
+    set (plugin, Params::key, 9.0f);   // A
+    set (plugin, Params::scale, 5.0f); // Natural minor
+    plugin.startBlankChords();
+
+    const auto p = plugin.getProgression();
+    REQUIRE (p.chords.size() == 1);
+    CHECK (Chords::name (p.chords[0]) == "Am");
+    CHECK (p.totalSteps() == Engine::stepsPerBar);
+}
+
+TEST_CASE ("Chord edits survive saving and reopening", "[state][chords][editor]")
+{
+    PluginProcessor original;
+    original.generateChords();
+    auto chord = original.getProgression().chords[0];
+    chord.inversion = 1;
+    chord.octave = -1;
+    chord.spread = true;
+    chord.upper = Chords::Upper::ninth;
+    original.setChord (0, chord);
+
+    juce::MemoryBlock saved;
+    original.getStateInformation (saved);
+
+    PluginProcessor reopened;
+    reopened.setStateInformation (saved.getData(), (int) saved.getSize());
+
+    const auto before = original.getProgression();
+    const auto after = reopened.getProgression();
+    CHECK ((after.chords == before.chords));
+    CHECK (after.edited);
+    CHECK (after.chords[0].inversion == 1);
+    CHECK (after.chords[0].octave == -1);
+    CHECK (after.chords[0].spread);
+}
+
 TEST_CASE ("Hidden lanes stay hidden after reopening", "[state]")
 {
     PluginProcessor original;

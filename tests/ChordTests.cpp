@@ -194,3 +194,95 @@ TEST_CASE ("Bass notes are each chord's root, low", "[chords]")
         CHECK (bass[i].length == p.chords[i].length);
     }
 }
+
+TEST_CASE ("The In key menu lists the scale's chords", "[chords][editor]")
+{
+    const auto options = Chords::diatonicChords (0, 1); // C major
+    REQUIRE (options.size() == 7);
+
+    juce::StringArray names;
+    for (const auto& option : options)
+        names.add (option.numeral + " " + Chords::name (makeChord (option.root, option.quality)));
+
+    CHECK (names[0] == "I C");
+    CHECK (names[1] == "ii Dm");
+    CHECK (names[3] == "IV F");
+    CHECK (names[4] == "V G");
+    CHECK (names[5] == "vi Am");
+    CHECK (names[6].endsWith ("Bdim"));
+
+    const auto home = Chords::homeChord (9, 5); // A natural minor
+    CHECK (Chords::name (home) == "Am");
+    CHECK (home.length == Engine::stepsPerBar);
+}
+
+TEST_CASE ("Chosen lowest note goes at the bottom", "[chords][editor]")
+{
+    auto chord = makeChord (0, Chords::Quality::major, Chords::Seventh::minor7); // C7
+    const auto order = Chords::inversionOrder (chord);                          // C E G Bb
+
+    for (int inversion = 0; inversion < (int) order.size(); ++inversion)
+    {
+        chord.inversion = inversion;
+        const auto notes = Chords::voice (chord, {});
+        CHECK (notes.front() % 12 == (chord.root + order[(size_t) inversion]) % 12);
+    }
+}
+
+TEST_CASE ("Octave and spread change only that chord", "[chords][editor]")
+{
+    Engine::Settings settings;
+    settings.bars = 4;
+    settings.key = 0;
+    auto p = Chords::generate (settings, 21);
+    const auto original = p;
+
+    p.chords[1].octave = 1;
+    p.chords[2].spread = true;
+    Chords::revoice (p);
+
+    // Chord 2 is the same chord an octave up
+    REQUIRE (p.chords[1].voicing.size() == original.chords[1].voicing.size());
+    for (size_t i = 0; i < p.chords[1].voicing.size(); ++i)
+        CHECK (p.chords[1].voicing[i] == original.chords[1].voicing[i] + 12);
+
+    // Chord 3 keeps its notes' names but spreads wider
+    const auto span = [] (const std::vector<int>& v) { return v.back() - v.front(); };
+    CHECK (span (p.chords[2].voicing) > span (original.chords[2].voicing));
+    std::set<int> before, after;
+    for (int n : original.chords[2].voicing) before.insert (n % 12);
+    for (int n : p.chords[2].voicing) after.insert (n % 12);
+    CHECK (before == after);
+
+    // Chord 4 doesn't move
+    CHECK ((p.chords[3].voicing == original.chords[3].voicing));
+}
+
+TEST_CASE ("Revoicing an untouched progression changes nothing", "[chords][editor]")
+{
+    Engine::Settings settings;
+    settings.bars = 8;
+    settings.key = 5;
+    settings.mood = 2;
+    auto p = Chords::generate (settings, 99);
+    const auto original = p;
+    Chords::relayout (p);
+    Chords::revoice (p);
+    CHECK ((p.chords == original.chords));
+}
+
+TEST_CASE ("Adding chords makes the progression longer, in whole bars", "[chords][editor]")
+{
+    Engine::Settings settings;
+    settings.bars = 4;
+    auto p = Chords::generate (settings, 5);
+    CHECK (p.totalSteps() == 4 * Engine::stepsPerBar);
+
+    auto extra = Chords::homeChord (0, 1);
+    extra.length = 8; // 2 beats
+    p.chords.push_back (extra);
+    Chords::relayout (p);
+
+    CHECK (p.chords.back().start == 4 * Engine::stepsPerBar);
+    CHECK (p.totalSteps() == 5 * Engine::stepsPerBar); // 4 bars and 2 beats -> 5 bars
+}

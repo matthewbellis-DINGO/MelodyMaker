@@ -18,4 +18,4 @@ The built plugin is copied to `..\VST3\Melody Maker.vst3`.
 
 ## Status
 
-Stage 6 of 10 (in progress): chords, melody and bass in separate lanes. Stage 5: chord progressions from real pop and dance patterns, plus a melody, each dragged into the DAW as its own MIDI clip (with a separate bass clip).
+Stage 6 of 10: separate lanes, and a chord editor (click any chord to change it, add or remove chords). Stage 5: chord progressions from real pop and dance patterns, plus a melody, each dragged into the DAW as its own MIDI clip (with a separate bass clip).
