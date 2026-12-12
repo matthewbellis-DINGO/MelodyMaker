@@ -191,9 +191,28 @@ PluginEditor::PluginEditor (PluginProcessor& p)
     changeListenerCallback (nullptr);
     startTimerHz (30); // smooth enough for the moving play line
 
-    // Make sure that before the constructor has finished, you've set the
-    // editor's size to whatever you need it to be.
-    setSize (880, 720);
+    // Undo, Redo and Favourites, top right
+    for (auto* button : { &undoButton, &redoButton, &favouritesButton })
+    {
+        styleButton (*button, panel.brighter (0.25f));
+        addAndMakeVisible (*button);
+    }
+    undoButton.setTooltip ("Undo the last change to the idea (Ctrl+Z)");
+    redoButton.setTooltip ("Redo it (Ctrl+Shift+Z)");
+    undoButton.onClick = [this] { processorRef.undo(); };
+    redoButton.onClick = [this] { processorRef.redo(); };
+    favouritesButton.setButtonText (juce::String::fromUTF8 ("Favourites\xe2\x80\xa6"));
+    favouritesButton.setTooltip ("Save this idea, or load one you saved, in any project. They live in Documents\\Melody Maker\\Favourites");
+    favouritesButton.onClick = [this] { showFavouritesMenu(); };
+    undoButton.setEnabled (processorRef.canUndo());
+    redoButton.setEnabled (processorRef.canRedo());
+    setWantsKeyboardFocus (true);
+
+    // Resizable, at the size it had last time
+    setResizable (true, true);
+    setResizeLimits (880, 720, 3200, 2000);
+    const auto size = processorRef.getEditorSize();
+    setSize (juce::jlimit (880, 3200, size.x), juce::jlimit (720, 2000, size.y));
 }
 
 PluginEditor::~PluginEditor()
@@ -256,6 +275,9 @@ void PluginEditor::selectChord (int index)
 
 void PluginEditor::changeListenerCallback (juce::ChangeBroadcaster*)
 {
+    undoButton.setEnabled (processorRef.canUndo());
+    redoButton.setEnabled (processorRef.canRedo());
+
     // Lane toggles follow the plugin (they're saved with the project)
     for (int lane = 0; lane < 3; ++lane)
     {
@@ -314,6 +336,90 @@ void PluginEditor::showCopyLoopMenu()
     menu.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (&copyLoopButton), [safe] (int result) {
         if (safe != nullptr && (result == 1 || result == 2))
             safe->processorRef.copyLoop (result == 2);
+    });
+}
+
+bool PluginEditor::keyPressed (const juce::KeyPress& key)
+{
+    const auto command = juce::ModifierKeys::commandModifier;
+    if (key == juce::KeyPress ('z', command, 0))
+    {
+        processorRef.undo();
+        return true;
+    }
+    if (key == juce::KeyPress ('z', command | juce::ModifierKeys::shiftModifier, 0) || key == juce::KeyPress ('y', command, 0))
+    {
+        processorRef.redo();
+        return true;
+    }
+    return false;
+}
+
+void PluginEditor::showFavouritesMenu()
+{
+    const auto favourites = PluginProcessor::getFavourites();
+    const bool hasIdea = ! shownMelody.isEmpty() || ! shownChords.isEmpty();
+    auto name = processorRef.getMelodyName().trim();
+    if (name.isEmpty())
+        name = "Untitled idea";
+    const bool replaces = PluginProcessor::favouriteFile (name).existsAsFile();
+
+    juce::PopupMenu menu;
+    menu.addItem (juce::PopupMenu::Item ((replaces ? "Replace saved \"" : "Save \"") + name + "\"")
+                      .setID (1)
+                      .setEnabled (hasIdea));
+    menu.addSeparator();
+    menu.addSectionHeader ("Load");
+    if (favourites.isEmpty())
+        menu.addItem (juce::PopupMenu::Item ("Nothing saved yet").setEnabled (false));
+    for (int i = 0; i < favourites.size(); ++i)
+        menu.addItem (100 + i, favourites[i].getFileNameWithoutExtension());
+
+    if (! favourites.isEmpty())
+    {
+        juce::PopupMenu remove;
+        for (int i = 0; i < favourites.size(); ++i)
+            remove.addItem (1000 + i, favourites[i].getFileNameWithoutExtension());
+        menu.addSeparator();
+        menu.addSubMenu ("Delete (to the Recycle Bin)", remove);
+    }
+    menu.addItem (2, "Open the Favourites folder");
+
+    juce::Component::SafePointer<PluginEditor> safe (this);
+    menu.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (&favouritesButton), [safe, favourites] (int result) {
+        if (safe == nullptr || result == 0)
+            return;
+
+        if (result == 1)
+        {
+            safe->flashFavourites (safe->processorRef.saveFavourite() ? juce::String::fromUTF8 ("Saved \xe2\x9c\x93") : "Couldn't save");
+        }
+        else if (result == 2)
+        {
+            const auto folder = PluginProcessor::favouritesFolder();
+            if (folder.createDirectory())
+                folder.startAsProcess();
+        }
+        else if (result >= 1000 && result - 1000 < favourites.size())
+        {
+            favourites[result - 1000].moveToTrash();
+        }
+        else if (result >= 100 && result - 100 < favourites.size())
+        {
+            safe->selectChord (-1);
+            if (! safe->processorRef.loadFavourite (favourites[result - 100]))
+                safe->flashFavourites ("Couldn't load");
+        }
+    });
+}
+
+void PluginEditor::flashFavourites (const juce::String& message)
+{
+    favouritesButton.setButtonText (message);
+    juce::Component::SafePointer<PluginEditor> safe (this);
+    juce::Timer::callAfterDelay (1500, [safe] {
+        if (safe != nullptr)
+            safe->favouritesButton.setButtonText (juce::String::fromUTF8 ("Favourites\xe2\x80\xa6"));
     });
 }
 
@@ -461,14 +567,23 @@ void PluginEditor::paint (juce::Graphics& g)
 
     g.setColour (juce::Colours::white.withAlpha (0.6f));
     g.setFont (juce::Font (juce::FontOptions (15.0f)));
-    g.drawText (juce::String ("v") + VERSION + " - stage 6b: smarter chords", header, juce::Justification::centredLeft, false);
+    g.drawText (juce::String ("v") + VERSION, header, juce::Justification::centredLeft, false);
 }
 
 void PluginEditor::resized()
 {
+    processorRef.setEditorSize (getWidth(), getHeight());
     auto area = getLocalBounds().reduced (24);
 
     headerArea = area.removeFromTop (68);
+    {
+        auto buttons = headerArea.withTrimmedTop (8).withHeight (30);
+        favouritesButton.setBounds (buttons.removeFromRight (110));
+        buttons.removeFromRight (12);
+        redoButton.setBounds (buttons.removeFromRight (64));
+        buttons.removeFromRight (4);
+        undoButton.setBounds (buttons.removeFromRight (64));
+    }
     area.removeFromTop (12);
 
     // One row of settings: a label above each one

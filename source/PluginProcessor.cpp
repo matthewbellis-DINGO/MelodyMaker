@@ -185,6 +185,181 @@ void PluginProcessor::setPreviewPlaying (bool shouldPlay)
     previewPlaying.store (shouldPlay);
 }
 
+//==============================================================================
+// Undo and redo
+void PluginProcessor::remember (Snapshot before)
+{
+    undoStack.push_back (std::move (before));
+    if (undoStack.size() > 100)
+        undoStack.erase (undoStack.begin());
+    redoStack.clear();
+}
+
+bool PluginProcessor::canUndo() const
+{
+    const juce::ScopedLock lock (melodyLock);
+    return ! undoStack.empty();
+}
+
+bool PluginProcessor::canRedo() const
+{
+    const juce::ScopedLock lock (melodyLock);
+    return ! redoStack.empty();
+}
+
+void PluginProcessor::undo()
+{
+    {
+        const juce::ScopedLock lock (melodyLock);
+        if (undoStack.empty())
+            return;
+        redoStack.push_back ({ melody, progression, melodyName });
+        auto& s = undoStack.back();
+        melody = std::move (s.melody);
+        progression = std::move (s.progression);
+        melodyName = s.name;
+        undoStack.pop_back();
+    }
+    ideaUpdated();
+}
+
+void PluginProcessor::redo()
+{
+    {
+        const juce::ScopedLock lock (melodyLock);
+        if (redoStack.empty())
+            return;
+        undoStack.push_back ({ melody, progression, melodyName });
+        auto& s = redoStack.back();
+        melody = std::move (s.melody);
+        progression = std::move (s.progression);
+        melodyName = s.name;
+        redoStack.pop_back();
+    }
+    ideaUpdated();
+}
+
+void PluginProcessor::ideaUpdated()
+{
+    rebuildPreview();
+    ideaChanged.sendChangeMessage();
+    updateHostDisplay (juce::AudioProcessorListener::ChangeDetails().withNonParameterStateChanged (true));
+}
+
+//==============================================================================
+// Favourites
+namespace
+{
+    juce::File& customFavouritesFolder()
+    {
+        static juce::File folder;
+        return folder;
+    }
+}
+
+void PluginProcessor::useFavouritesFolder (const juce::File& folder)
+{
+    customFavouritesFolder() = folder;
+}
+
+juce::File PluginProcessor::favouritesFolder()
+{
+    if (customFavouritesFolder() != juce::File())
+        return customFavouritesFolder();
+    return juce::File::getSpecialLocation (juce::File::userDocumentsDirectory).getChildFile ("Melody Maker").getChildFile ("Favourites");
+}
+
+juce::Array<juce::File> PluginProcessor::getFavourites()
+{
+    auto files = favouritesFolder().findChildFiles (juce::File::findFiles, false, "*.mmidea");
+    std::sort (files.begin(), files.end(), [] (const juce::File& a, const juce::File& b) {
+        return a.getFileNameWithoutExtension().compareNatural (b.getFileNameWithoutExtension()) < 0;
+    });
+    return files;
+}
+
+juce::File PluginProcessor::favouriteFile (const juce::String& name)
+{
+    auto safe = juce::File::createLegalFileName (name.trim());
+    if (safe.isEmpty())
+        safe = "Untitled idea";
+    return favouritesFolder().getChildFile (safe + ".mmidea");
+}
+
+bool PluginProcessor::saveFavourite()
+{
+    juce::ValueTree idea ("MelodyMakerIdea");
+    juce::String name;
+    {
+        const juce::ScopedLock lock (melodyLock);
+        if (melody.isEmpty() && progression.isEmpty())
+            return false;
+
+        name = melodyName;
+        idea.setProperty ("name", melodyName, nullptr);
+        idea.setProperty ("version", VERSION, nullptr);
+        if (! progression.isEmpty())
+            idea.appendChild (chordsToTree (progression), nullptr);
+        if (! melody.isEmpty())
+            idea.appendChild (melodyToTree (melody), nullptr);
+    }
+
+    const auto file = favouriteFile (name);
+    if (! file.getParentDirectory().createDirectory())
+        return false;
+    const auto xml = idea.createXml();
+    return xml != nullptr && xml->writeTo (file);
+}
+
+bool PluginProcessor::loadFavourite (const juce::File& file)
+{
+    const auto xml = juce::XmlDocument::parse (file);
+    if (xml == nullptr || ! xml->hasTagName ("MelodyMakerIdea"))
+        return false;
+
+    const auto idea = juce::ValueTree::fromXml (*xml);
+    const auto savedMelody = idea.getChildWithName ("Melody");
+    const auto savedChords = idea.getChildWithName ("Chords");
+    if (! savedMelody.isValid() && ! savedChords.isValid())
+        return false;
+
+    Engine::Settings settings;
+    {
+        const juce::ScopedLock lock (melodyLock);
+        remember();
+        melody = savedMelody.isValid() ? treeToMelody (savedMelody) : Engine::Melody {};
+        progression = savedChords.isValid() ? treeToChords (savedChords) : Chords::Progression {};
+        melodyName = idea.getProperty ("name", file.getFileNameWithoutExtension()).toString();
+
+        settings = ! progression.isEmpty() ? progression.settings : melody.settings;
+        if (! melody.isEmpty())
+            settings.busyness = melody.settings.busyness;
+    }
+
+    applySettings (settings); // so there's no "settings changed" hint straight away
+    ideaUpdated();
+    return true;
+}
+
+void PluginProcessor::applySettings (const Engine::Settings& s)
+{
+    const auto set = [this] (const juce::String& id, float value) {
+        if (auto* parameter = apvts.getParameter (id))
+            parameter->setValueNotifyingHost (parameter->convertTo0to1 (value));
+    };
+
+    if (const int bars = Params::barChoices.indexOf (juce::String (s.bars)); bars >= 0)
+        set (Params::bars, (float) bars);
+    set (Params::key, (float) s.key);
+    set (Params::scale, (float) s.scaleChoice);
+    set (Params::mood, (float) s.mood);
+    set (Params::busyness, s.busyness * 100.0f);
+    set (Params::style, (float) s.style);
+    if (const int loop = Params::loopChoices.indexOf (juce::String (s.loopLength)); loop >= 0)
+        set (Params::loopLength, (float) loop);
+    set (Params::soul, s.soul ? 1.0f : 0.0f);
+}
+
 void PluginProcessor::rebuildPreview()
 {
     std::shared_ptr<const Preview::Sequence> sequence;
@@ -227,6 +402,8 @@ void PluginProcessor::getStateInformation (juce::MemoryBlock& destData)
         state.setProperty ("showBass", laneVisible[2].load(), nullptr);
         state.setProperty ("playWithDaw", playWithDaw.load(), nullptr);
         state.setProperty ("previewTone", previewTone.load(), nullptr);
+        state.setProperty ("editorWidth", editorWidth.load(), nullptr);
+        state.setProperty ("editorHeight", editorHeight.load(), nullptr);
     }
 
     if (auto xml = state.createXml())
@@ -249,6 +426,9 @@ void PluginProcessor::setStateInformation (const void* data, int sizeInBytes)
         melody = savedMelody.isValid() ? treeToMelody (savedMelody) : Engine::Melody {};
         progression = savedChords.isValid() ? treeToChords (savedChords) : Chords::Progression {};
 
+        undoStack.clear();
+        redoStack.clear();
+
         // The name moved from the melody to the whole idea in v0.0.6; read either
         melodyName = state.getProperty ("ideaName", savedMelody.getProperty ("name")).toString();
         if (melodyName.isEmpty() && ! melody.isEmpty())
@@ -260,13 +440,15 @@ void PluginProcessor::setStateInformation (const void* data, int sizeInBytes)
     laneVisible[2].store ((bool) state.getProperty ("showBass", true));
     playWithDaw.store ((bool) state.getProperty ("playWithDaw", true)); // from v0.0.13
     previewTone.store ((bool) state.getProperty ("previewTone", true));  // from v0.0.14
+    editorWidth.store ((int) state.getProperty ("editorWidth", 880));    // from v1.0.0
+    editorHeight.store ((int) state.getProperty ("editorHeight", 720));
 
     // The idea lives outside the parameters, so take it out before handing the rest back
     if (savedMelody.isValid())
         state.removeChild (savedMelody, nullptr);
     if (savedChords.isValid())
         state.removeChild (savedChords, nullptr);
-    for (auto property : { "ideaName", "showChords", "showMelody", "showBass", "playWithDaw", "previewTone" })
+    for (auto property : { "ideaName", "showChords", "showMelody", "showBass", "playWithDaw", "previewTone", "editorWidth", "editorHeight" })
         state.removeProperty (property, nullptr);
 
     apvts.replaceState (state);
@@ -286,6 +468,8 @@ void PluginProcessor::generateChords()
         do
             seed = 1 + juce::Random::getSystemRandom().nextInt (99999);
         while (seed == progression.seed);
+
+        remember();
 
         // Locked chords stay; the rest are rerolled around them (stage 9)
         progression = Chords::hasLockedChords (progression) ? Chords::reroll (progression, settings, seed)
@@ -308,11 +492,17 @@ void PluginProcessor::chordsEdited (std::function<void (Chords::Progression&)> e
 {
     {
         const juce::ScopedLock lock (melodyLock);
+        Snapshot before { melody, progression, melodyName };
         edit (progression);
         Chords::relayout (progression);
         Chords::revoice (progression);
         if (marksEdited)
             progression.edited = true;
+
+        // Only real changes go on the undo list (a Copy loop that's too long changes nothing)
+        const auto& was = before.progression;
+        if (! (progression.chords == was.chords && progression.copiedLoop == was.copiedLoop && progression.edited == was.edited))
+            remember (std::move (before));
     }
 
     rebuildPreview();
@@ -399,6 +589,7 @@ void PluginProcessor::toggleMelodyBarLock (int bar)
         if (melody.isEmpty() || bar < 0 || bar >= melody.totalSteps() / Engine::stepsPerBar)
             return;
 
+        remember();
         auto& bars = melody.lockedBars;
         if (melody.isBarLocked (bar))
             bars.erase (std::remove (bars.begin(), bars.end(), bar), bars.end());
@@ -431,6 +622,8 @@ void PluginProcessor::generateMelody()
         do
             seed = 1 + juce::Random::getSystemRandom().nextInt (99999);
         while (seed == melody.seed);
+
+        remember();
 
         // Locked bars stay note for note (stage 9)
         const auto previous = melody;

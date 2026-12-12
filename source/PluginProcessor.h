@@ -88,6 +88,26 @@ public:
     void setPreviewTone (bool on) { previewTone.store (on); }
     bool isPreviewTone() const { return previewTone.load(); }
 
+    // Undo and redo (stage 10): every change to the idea (New chords / melody, chord edits,
+    // swaps, locks, Copy loop, loading a favourite). The settings have the DAW's own undo.
+    bool canUndo() const;
+    bool canRedo() const;
+    void undo();
+    void redo();
+
+    // Favourites (stage 10): ideas saved as files in Documents\Melody Maker\Favourites, so
+    // any project can load them. Saved under the idea's name, replacing one with that name.
+    static juce::File favouritesFolder();
+    static void useFavouritesFolder (const juce::File& folder); // tests: somewhere else (an empty File = the usual place)
+    static juce::Array<juce::File> getFavourites();            // sorted by name
+    static juce::File favouriteFile (const juce::String& name); // where that name saves to
+    bool saveFavourite();
+    bool loadFavourite (const juce::File&);                     // undoable; the settings follow the idea
+
+    // The window's size, saved with the project (stage 10)
+    juce::Point<int> getEditorSize() const { return { editorWidth.load(), editorHeight.load() }; }
+    void setEditorSize (int width, int height) { editorWidth.store (width); editorHeight.store (height); }
+
     juce::ChangeBroadcaster ideaChanged;      // tells the window to redraw
 
 private:
@@ -98,6 +118,19 @@ private:
     void chordsEdited (std::function<void (Chords::Progression&)> edit, bool marksEdited = true);
     static juce::ValueTree chordsToTree (const Chords::Progression&);
     void rebuildPreview(); // after any change to the idea
+
+    struct Snapshot
+    {
+        Engine::Melody melody;
+        Chords::Progression progression;
+        juce::String name;
+    };
+    void remember (Snapshot before);             // a change is coming: keep this for Undo (melodyLock held)
+    void remember() { remember ({ melody, progression, melodyName }); }
+    void ideaUpdated();                          // after a change: the preview, the window and the DAW
+    void applySettings (const Engine::Settings&); // the settings controls follow a loaded idea
+    std::vector<Snapshot> undoStack, redoStack;  // guarded by melodyLock
+    std::atomic<int> editorWidth { 880 }, editorHeight { 720 };
     static Chords::Progression treeToChords (const juce::ValueTree&);
 
     Engine::Melody melody;

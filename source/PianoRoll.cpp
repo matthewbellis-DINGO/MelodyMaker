@@ -29,12 +29,126 @@ namespace
     }
 }
 
+PianoRoll::PianoRoll()
+{
+    zoomOutButton.setButtonText ("-");
+    for (auto* button : { &zoomOutButton, &zoomInButton })
+    {
+        button->setColour (juce::TextButton::buttonColourId, laneBackground.brighter (0.15f));
+        button->setColour (juce::TextButton::textColourOffId, juce::Colours::white.withAlpha (0.8f));
+        addAndMakeVisible (*button);
+    }
+    zoomOutButton.setTooltip ("Zoom out (or Ctrl + mouse wheel)");
+    zoomInButton.setTooltip ("Zoom in (or Ctrl + mouse wheel). Scroll with the mouse wheel");
+    zoomOutButton.onClick = [this] { setZoom (zoom / 2); };
+    zoomInButton.onClick = [this] { setZoom (zoom * 2); };
+
+    scrollBar.setAutoHide (false);
+    scrollBar.addListener (this);
+    addChildComponent (scrollBar);
+    updateZoomControls();
+}
+
+int PianoRoll::maxZoom() const
+{
+    int most = 1;
+    while (most < 16 && totalSteps / (most * 2) >= Engine::stepsPerBar)
+        most *= 2; // never closer than one bar across
+    return most;
+}
+
+double PianoRoll::visibleSteps() const
+{
+    return (double) totalSteps / (double) juce::jmax (1, zoom);
+}
+
+float PianoRoll::xForStep (double step) const
+{
+    return (float) chordStripArea.getX() + (float) ((step - viewStart) * chordStripArea.getWidth() / visibleSteps());
+}
+
+double PianoRoll::stepForX (float x) const
+{
+    return viewStart + (double) (x - (float) chordStripArea.getX()) * visibleSteps() / juce::jmax (1, chordStripArea.getWidth());
+}
+
+void PianoRoll::setZoom (int newZoom, double aroundStep)
+{
+    newZoom = juce::jlimit (1, maxZoom(), newZoom);
+    if (newZoom == zoom)
+        return;
+
+    // Keep the step under the mouse (or the middle) where it is
+    const double anchor = aroundStep >= 0.0 ? aroundStep : viewStart + visibleSteps() / 2.0;
+    const double fraction = (anchor - viewStart) / visibleSteps();
+    zoom = newZoom;
+    viewStart = anchor - fraction * visibleSteps();
+    updateLayout();
+    repaint();
+}
+
+void PianoRoll::setViewStart (double step)
+{
+    step = juce::jlimit (0.0, juce::jmax (0.0, (double) totalSteps - visibleSteps()), step);
+    if (std::abs (step - viewStart) < 1.0e-6)
+        return;
+    viewStart = step;
+    scrollBar.setCurrentRange (viewStart, visibleSteps(), juce::dontSendNotification);
+    repaint();
+}
+
+void PianoRoll::scrollBarMoved (juce::ScrollBar*, double newRangeStart)
+{
+    setViewStart (newRangeStart);
+}
+
+void PianoRoll::updateZoomControls()
+{
+    zoomOutButton.setEnabled (zoom > 1);
+    zoomInButton.setEnabled (zoom < maxZoom());
+    scrollBar.setVisible (zoom > 1);
+    scrollBar.setRangeLimits (0.0, (double) juce::jmax (1, totalSteps), juce::dontSendNotification);
+    scrollBar.setCurrentRange (viewStart, visibleSteps(), juce::dontSendNotification);
+}
+
+void PianoRoll::mouseWheelMove (const juce::MouseEvent& e, const juce::MouseWheelDetails& wheel)
+{
+    if (e.mods.isCommandDown())
+    {
+        wheelZoom += wheel.deltaY;
+        if (std::abs (wheelZoom) >= 0.2f)
+        {
+            setZoom (wheelZoom > 0.0f ? zoom * 2 : zoom / 2, stepForX ((float) e.position.x));
+            wheelZoom = 0.0f;
+        }
+        return;
+    }
+
+    if (zoom > 1)
+    {
+        const float delta = std::abs (wheel.deltaX) > std::abs (wheel.deltaY) ? wheel.deltaX : wheel.deltaY;
+        setViewStart (viewStart - (double) delta * visibleSteps() * 0.5);
+        return;
+    }
+
+    Component::mouseWheelMove (e, wheel);
+}
+
 void PianoRoll::setIdea (const Engine::Melody& newMelody, const Chords::Progression& newChords)
 {
+    const int lengthBefore = totalSteps;
     melody = newMelody;
     chords = newChords;
     bass = Chords::bassNotes (chords);
     updateLayout();
+
+    // A longer or shorter idea (Copy loop, new chords): show all of it again
+    if (totalSteps != lengthBefore && zoom != 1)
+    {
+        zoom = 1;
+        viewStart = 0.0;
+        updateLayout();
+    }
     repaint();
 }
 
@@ -66,11 +180,25 @@ void PianoRoll::updateLayout()
     if (totalSteps <= 0)
         totalSteps = 4 * Engine::stepsPerBar;
 
+    zoom = juce::jlimit (1, maxZoom(), zoom);
+    viewStart = juce::jlimit (0.0, juce::jmax (0.0, (double) totalSteps - visibleSteps()), viewStart);
+
     auto area = getLocalBounds().reduced (10);
-    titleArea = area.removeFromTop (20).withTrimmedLeft (8);
+    auto top = area.removeFromTop (20);
+    zoomInButton.setBounds (top.removeFromRight (22));
+    top.removeFromRight (3);
+    zoomOutButton.setBounds (top.removeFromRight (22));
+    titleArea = top.withTrimmedLeft (8).withTrimmedRight (8);
     barNumberArea = area.removeFromTop (16).withTrimmedLeft (gutterWidth);
     chordStripArea = area.removeFromTop (34).withTrimmedLeft (gutterWidth);
     area.removeFromTop (6);
+
+    if (zoom > 1)
+    {
+        scrollBar.setBounds (area.removeFromBottom (12).withTrimmedLeft (gutterWidth));
+        area.removeFromBottom (4);
+    }
+    updateZoomControls();
 
     // Share the height between the visible lanes: the melody gets the most room
     const float weights[numLanes] = { 3.0f, 4.0f, 2.0f };
@@ -136,13 +264,22 @@ void PianoRoll::updateLayout()
 
 float PianoRoll::playheadX (double step) const
 {
-    return (float) chordStripArea.getX() + (float) (step * chordStripArea.getWidth() / juce::jmax (1, totalSteps));
+    return xForStep (step);
 }
 
 void PianoRoll::setPlayhead (double step)
 {
     if (std::abs (step - playhead) < 0.01)
         return;
+
+    // Zoomed in: turn the page when the line runs off the edge
+    if (zoom > 1 && step >= 0.0 && (step < viewStart || step >= viewStart + visibleSteps()))
+    {
+        playhead = step;
+        setViewStart (std::floor (step / visibleSteps()) * visibleSteps());
+        repaint();
+        return;
+    }
 
     // Repaint just the thin strips where the line was and where it is now
     const auto strip = [this] (double s) {
@@ -174,7 +311,9 @@ int PianoRoll::chordAt (juce::Point<int> position) const
     if (! inChords || chordStripArea.getWidth() <= 0)
         return -1;
 
-    const int step = (int) ((float) (position.x - chordStripArea.getX()) * (float) totalSteps / (float) chordStripArea.getWidth());
+    if (position.x < chordStripArea.getX())
+        return -1;
+    const int step = (int) stepForX ((float) position.x);
     for (size_t i = 0; i < chords.chords.size(); ++i)
         if (step >= chords.chords[i].start && step < chords.chords[i].start + chords.chords[i].length)
             return (int) i;
@@ -207,7 +346,7 @@ int PianoRoll::melodyBarAt (juce::Point<int> position) const
 {
     if (melody.isEmpty() || laneAt (position) != melodyLane || position.x < chordStripArea.getX() || chordStripArea.getWidth() <= 0)
         return -1;
-    const int step = (int) ((float) (position.x - chordStripArea.getX()) * (float) totalSteps / (float) chordStripArea.getWidth());
+    const int step = (int) stepForX ((float) position.x);
     const int bar = step / Engine::stepsPerBar;
     return bar < melody.totalSteps() / Engine::stepsPerBar ? bar : -1;
 }
@@ -264,17 +403,21 @@ void PianoRoll::paint (juce::Graphics& g)
     g.setColour (panel);
     g.fillRoundedRectangle (getLocalBounds().toFloat(), 8.0f);
 
-    const float stepWidth = (float) chordStripArea.getWidth() / (float) totalSteps;
-    auto stepX = [&] (int step) { return (float) chordStripArea.getX() + (float) step * stepWidth; };
+    const float stepWidth = (float) (chordStripArea.getWidth() / visibleSteps());
+    auto stepX = [&] (int step) { return xForStep (step); };
 
-    // Bar numbers
-    g.setFont (juce::Font (juce::FontOptions (11.0f)));
-    g.setColour (juce::Colours::white.withAlpha (0.45f));
-    for (int bar = 0; bar * Engine::stepsPerBar < totalSteps; ++bar)
-        g.drawText (juce::String (bar + 1),
-            juce::Rectangle<float> (stepX (bar * Engine::stepsPerBar) + 3.0f, (float) barNumberArea.getY(), 30.0f, (float) barNumberArea.getHeight()),
-            juce::Justification::centredLeft,
-            false);
+    // Bar numbers (only what's on screen when zoomed in)
+    {
+        juce::Graphics::ScopedSaveState clip (g);
+        g.reduceClipRegion (barNumberArea);
+        g.setFont (juce::Font (juce::FontOptions (11.0f)));
+        g.setColour (juce::Colours::white.withAlpha (0.45f));
+        for (int bar = 0; bar * Engine::stepsPerBar < totalSteps; ++bar)
+            g.drawText (juce::String (bar + 1),
+                juce::Rectangle<float> (stepX (bar * Engine::stepsPerBar) + 3.0f, (float) barNumberArea.getY(), 30.0f, (float) barNumberArea.getHeight()),
+                juce::Justification::centredLeft,
+                false);
+    }
 
     // What the progression is: its numerals and name, e.g. "vi-IV-I-V | Minor start"
     if (! chords.isEmpty())
@@ -285,41 +428,47 @@ void PianoRoll::paint (juce::Graphics& g)
     }
 
     // Chord names along the top, each with its numeral underneath when there's room
-    for (size_t i = 0; i < chords.chords.size(); ++i)
+    // (clipped to what's on screen when zoomed in)
     {
-        const auto& chord = chords.chords[i];
-        const bool isSelected = (int) i == selectedChord;
-        juce::Rectangle<float> box (stepX (chord.start), (float) chordStripArea.getY(), (float) chord.length * stepWidth, (float) chordStripArea.getHeight());
-        box = box.reduced (1.5f, 1.0f);
-        g.setColour (chordColour.withAlpha (isSelected ? 0.6f : 0.22f));
-        g.fillRoundedRectangle (box, 4.0f);
-        if (isSelected)
-        {
-            g.setColour (juce::Colours::white);
-            g.drawRoundedRectangle (box, 4.0f, 1.5f);
-        }
-        auto text = box.toNearestInt().reduced (4, 1);
-        if (box.getWidth() >= 30.0f)
-        {
-            g.setColour (juce::Colours::white.withAlpha (0.55f));
-            g.setFont (juce::Font (juce::FontOptions (11.0f)));
-            g.drawFittedText (Chords::numeral (chord, chords.settings.key), text.removeFromBottom (13), juce::Justification::centred, 1, 0.7f);
-        }
-        g.setColour (juce::Colours::white.withAlpha (0.9f));
-        g.setFont (juce::Font (juce::FontOptions (13.0f, juce::Font::bold)));
-        g.drawFittedText (Chords::name (chord), text, juce::Justification::centred, 1, 0.7f);
+        juce::Graphics::ScopedSaveState clip (g);
+        g.reduceClipRegion (chordStripArea);
 
-        // Locked: New chords keeps it
-        if (chord.locked && box.getWidth() >= 18.0f)
-            drawPadlock (g, { box.getX() + 4.0f, box.getY() + 3.0f }, juce::Colours::white.withAlpha (0.85f));
-
-        // A twist: a chord borrowed from outside the key
-        if (box.getWidth() >= 18.0f && Chords::isBorrowed (chord, chords.settings.key, chords.scale))
+        for (size_t i = 0; i < chords.chords.size(); ++i)
         {
-            juce::Path star;
-            star.addStar ({ box.getRight() - 6.5f, box.getY() + 6.5f }, 5, 2.0f, 4.5f);
-            g.setColour (twistColour);
-            g.fillPath (star);
+            const auto& chord = chords.chords[i];
+            const bool isSelected = (int) i == selectedChord;
+            juce::Rectangle<float> box (stepX (chord.start), (float) chordStripArea.getY(), (float) chord.length * stepWidth, (float) chordStripArea.getHeight());
+            box = box.reduced (1.5f, 1.0f);
+            g.setColour (chordColour.withAlpha (isSelected ? 0.6f : 0.22f));
+            g.fillRoundedRectangle (box, 4.0f);
+            if (isSelected)
+            {
+                g.setColour (juce::Colours::white);
+                g.drawRoundedRectangle (box, 4.0f, 1.5f);
+            }
+            auto text = box.toNearestInt().reduced (4, 1);
+            if (box.getWidth() >= 30.0f)
+            {
+                g.setColour (juce::Colours::white.withAlpha (0.55f));
+                g.setFont (juce::Font (juce::FontOptions (11.0f)));
+                g.drawFittedText (Chords::numeral (chord, chords.settings.key), text.removeFromBottom (13), juce::Justification::centred, 1, 0.7f);
+            }
+            g.setColour (juce::Colours::white.withAlpha (0.9f));
+            g.setFont (juce::Font (juce::FontOptions (13.0f, juce::Font::bold)));
+            g.drawFittedText (Chords::name (chord), text, juce::Justification::centred, 1, 0.7f);
+
+            // Locked: New chords keeps it
+            if (chord.locked && box.getWidth() >= 18.0f)
+                drawPadlock (g, { box.getX() + 4.0f, box.getY() + 3.0f }, juce::Colours::white.withAlpha (0.85f));
+
+            // A twist: a chord borrowed from outside the key
+            if (box.getWidth() >= 18.0f && Chords::isBorrowed (chord, chords.settings.key, chords.scale))
+            {
+                juce::Path star;
+                star.addStar ({ box.getRight() - 6.5f, box.getY() + 6.5f }, 5, 2.0f, 4.5f);
+                g.setColour (twistColour);
+                g.fillPath (star);
+            }
         }
     }
 
@@ -335,7 +484,8 @@ void PianoRoll::paint (juce::Graphics& g)
         paintLane (g, l);
 
     // Where the preview is playing
-    if (playhead >= 0.0 && playhead < (double) totalSteps)
+    if (playhead >= 0.0 && playhead < (double) totalSteps
+        && playheadX (playhead) >= (float) chordStripArea.getX() && playheadX (playhead) <= (float) chordStripArea.getRight())
     {
         const float x = playheadX (playhead);
         const float bottom = (float) lanes.back().bounds.getBottom();
@@ -348,11 +498,11 @@ void PianoRoll::paintLane (juce::Graphics& g, const LaneArea& l) const
 {
     const auto colour = laneColour (l.lane);
     auto grid = l.bounds.withTrimmedLeft (gutterWidth);
-    const float stepWidth = (float) grid.getWidth() / (float) totalSteps;
+    const float stepWidth = (float) (grid.getWidth() / visibleSteps());
     const int rows = l.high - l.low + 1;
     const float rowHeight = (float) grid.getHeight() / (float) rows;
     auto rowTop = [&] (int pitch) { return (float) grid.getBottom() - (float) (pitch - l.low + 1) * rowHeight; };
-    auto stepX = [&] (int step) { return (float) grid.getX() + (float) step * stepWidth; };
+    auto stepX = [&] (int step) { return xForStep (step); }; // grid and chord strip line up
 
     g.setColour (laneBackground);
     g.fillRoundedRectangle (l.bounds.toFloat(), 6.0f);
@@ -387,6 +537,10 @@ void PianoRoll::paintLane (juce::Graphics& g, const LaneArea& l) const
                 false);
         }
     }
+
+    // Everything from here is clipped to the grid, so zoomed-in notes don't run into the gutter
+    juce::Graphics::ScopedSaveState clip (g);
+    g.reduceClipRegion (grid);
 
     // Beat and bar lines
     for (int step = 0; step <= totalSteps; step += 4)

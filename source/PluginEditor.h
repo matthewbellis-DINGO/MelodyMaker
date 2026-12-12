@@ -6,9 +6,10 @@
 #include "ChordPanel.h"
 
 //==============================================================================
-// Stage 6b: the settings (with Style and Loop), New chords / Start blank / Soul colour /
-// New melody, the idea's name, three drag handles, lane toggles, the lanes (the chord
-// strip names the progression), and the chord editor panel.
+// The window: the header (Undo, Redo, Favourites), the settings, New chords / Start blank /
+// Copy loop / Soul colour / New melody, the idea's name, three drag handles, the preview
+// (Play, With DAW, Tone), lane toggles, the lanes (the chord strip names the progression,
+// the piano roll zooms), and the chord editor panel. Resizable; its size is saved.
 class PluginEditor : public juce::AudioProcessorEditor,
                      private juce::ChangeListener,
                      private juce::Timer
@@ -20,6 +21,7 @@ public:
     //==============================================================================
     void paint (juce::Graphics&) override;
     void resized() override;
+    bool keyPressed (const juce::KeyPress&) override; // Ctrl+Z, Ctrl+Shift+Z / Ctrl+Y
 
 private:
     using ComboAttachment = juce::AudioProcessorValueTreeState::ComboBoxAttachment;
@@ -38,6 +40,8 @@ private:
     juce::TextButton* laneToggle (int lane);
     void selectChord (int index); // -1 closes the chord editor
     void showCopyLoopMenu();
+    void showFavouritesMenu();
+    void flashFavourites (const juce::String& message);
 
     // This reference is provided as a quick way for your editor to
     // access the processor object that created it.
@@ -74,6 +78,7 @@ private:
     bool shownPlaying = false;
     int selectedChord = -1;
     juce::Rectangle<int> headerArea;
+    juce::TextButton undoButton { "Undo" }, redoButton { "Redo" }, favouritesButton;
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (PluginEditor)
 };

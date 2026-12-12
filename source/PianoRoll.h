@@ -8,12 +8,13 @@
 // strip: the progression's numerals and name, then each chord's name and numeral.
 // Hidden lanes give their space to the others. Dragging a lane drags that part out.
 class PianoRoll : public juce::Component,
-                  public juce::TooltipClient
+                  public juce::TooltipClient,
+                  private juce::ScrollBar::Listener
 {
 public:
     enum Lane { chordsLane = 0, melodyLane = 1, bassLane = 2, numLanes = 3 };
 
-    PianoRoll() = default;
+    PianoRoll();
 
     void setIdea (const Engine::Melody& newMelody, const Chords::Progression& newChords);
     void setLaneVisible (int lane, bool visible);
@@ -31,6 +32,12 @@ public:
     void mouseDrag (const juce::MouseEvent&) override;
     void mouseUp (const juce::MouseEvent&) override;
     juce::String getTooltip() override; // the progression's feel, over its name
+    void mouseWheelMove (const juce::MouseEvent&, const juce::MouseWheelDetails&) override;
+
+    // Zoom (stage 10): 1 shows the whole idea; 2, 4, 8, 16 show less of it, larger, with a
+    // scrollbar. The - and + buttons, or Ctrl + mouse wheel. While playing it follows the line.
+    void setZoom (int newZoom, double aroundStep = -1.0);
+    int getZoom() const { return zoom; }
 
 private:
     struct LaneArea
@@ -58,6 +65,21 @@ private:
     int selectedChord = -1;
     double playhead = -1.0;
     float playheadX (double step) const;
+
+    // Zoom: which steps are on screen, and where each step is drawn
+    void scrollBarMoved (juce::ScrollBar*, double newRangeStart) override;
+    void setViewStart (double step);
+    void updateZoomControls();
+    int maxZoom() const;
+    double visibleSteps() const;
+    float xForStep (double step) const;
+    double stepForX (float x) const;
+
+    juce::TextButton zoomOutButton, zoomInButton { "+" };
+    juce::ScrollBar scrollBar { false };
+    int zoom = 1;
+    double viewStart = 0.0;
+    float wheelZoom = 0.0f; // Ctrl + wheel adds up small trackpad moves before zooming
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (PianoRoll)
 };
