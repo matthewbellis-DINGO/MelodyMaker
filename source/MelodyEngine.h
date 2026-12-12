@@ -48,7 +48,13 @@ namespace Engine
         int lowestPitch = 55;   // the pitch range it was written in
         int highestPitch = 79;
 
-        int totalSteps() const { return settings.bars * stepsPerBar; }
+        // Written over chords (stage 7): as long as they are, and a fingerprint of them
+        // (Chords::fingerprint) so the window can say when the chords have changed since.
+        // Both 0 for a melody written without chords: Bars sets its length.
+        int steps = 0;
+        juce::int64 overChords = 0;
+
+        int totalSteps() const { return steps > 0 ? steps : settings.bars * stepsPerBar; }
         bool isEmpty() const { return notes.empty(); }
     };
 

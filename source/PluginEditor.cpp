@@ -351,13 +351,19 @@ void PluginEditor::timerCallback()
                                 || cs.style != current.style || cs.loopLength != current.loopLength || cs.soul != current.soul);
     const bool melodyChanged = ! shownMelody.isEmpty() && ! current.sameForMelody (shownMelody.settings);
 
+    // The melody fits the chords it was written over. Say so when they've changed since
+    // (new chords, an edit, Copy loop), or when it was written before there were any.
+    const bool melodyOffChords = ! shownMelody.isEmpty() && ! shownChords.isEmpty() && shownMelody.overChords != Chords::fingerprint (shownChords);
+
     juce::String hint;
-    if (chordsChanged && melodyChanged)
+    if (chordsChanged && (melodyChanged || melodyOffChords))
         hint = "Settings changed: press New chords and New melody";
     else if (chordsChanged)
         hint = "Settings changed: press New chords";
     else if (melodyChanged)
         hint = "Settings changed: press New melody";
+    else if (melodyOffChords)
+        hint = "Chords changed: press New melody to fit them";
 
     if (hint != hintLabel.getText())
         hintLabel.setText (hint, juce::dontSendNotification);

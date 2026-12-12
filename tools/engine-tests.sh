@@ -1,5 +1,5 @@
 #!/bin/bash
-# Builds and runs the engine tests (tests/ChordTests.cpp, tests/EngineTests.cpp) on Linux
+# Builds and runs the engine tests (tests/ChordTests.cpp, EngineTests.cpp, TopLineTests.cpp) on Linux
 # with g++, without the plugin, the UI or Visual Studio. For Claude's sandbox: about a
 # minute the first time, 30 seconds after that. The full test suite still runs on Windows.
 #
@@ -44,7 +44,7 @@ PY
 
 W="-Wall -Wextra -Wshadow -Wno-unknown-pragmas -Wno-missing-field-initializers"
 objs=()
-for f in "$REPO/source/ChordEngine.cpp" "$REPO/source/MelodyEngine.cpp" "$REPO/tests/ChordTests.cpp" "$REPO/tests/EngineTests.cpp"; do
+for f in "$REPO/source/ChordEngine.cpp" "$REPO/source/MelodyEngine.cpp" "$REPO/source/TopLine.cpp" "$REPO/tests/ChordTests.cpp" "$REPO/tests/EngineTests.cpp" "$REPO/tests/TopLineTests.cpp"; do
     o="$(basename "$f" .cpp).o"
     rm -f "$o"
     g++ -std=c++20 -O1 $W $D -I shim -I "$REPO/source" -I "$REPO/JUCE/modules" -I . -c "$f" -o "$o" 2> "$o.log"

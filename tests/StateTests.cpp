@@ -259,6 +259,37 @@ TEST_CASE ("Copy loop keeps the name, and remembers the loop", "[state][chords][
     CHECK ((reopened.getProgression().chords == original.getProgression().chords));
 }
 
+TEST_CASE ("A new melody is written over the chords, as long as them, and saves", "[state][melody][topline]")
+{
+    PluginProcessor original;
+    original.generateChords();
+    REQUIRE (original.copyLoop (false)); // 4 -> 8 bars
+    original.generateMelody();
+
+    const auto melody = original.getMelody();
+    const auto chords = original.getProgression();
+    CHECK (melody.totalSteps() == chords.totalSteps());
+    CHECK (melody.totalSteps() == 8 * Engine::stepsPerBar);
+    CHECK (melody.scale == chords.scale);
+    CHECK (melody.overChords == Chords::fingerprint (chords));
+
+    juce::MemoryBlock saved;
+    original.getStateInformation (saved);
+
+    PluginProcessor reopened;
+    reopened.setStateInformation (saved.getData(), (int) saved.getSize());
+    const auto after = reopened.getMelody();
+    CHECK (after.steps == melody.steps);
+    CHECK (after.overChords == melody.overChords);
+    CHECK ((after.notes == melody.notes));
+
+    // Without chords, Bars still sets the length
+    PluginProcessor solo;
+    solo.generateMelody();
+    CHECK (solo.getMelody().totalSteps() == 4 * Engine::stepsPerBar);
+    CHECK (solo.getMelody().overChords == 0);
+}
+
 TEST_CASE ("Start blank gives just the home chord", "[chords][editor]")
 {
     PluginProcessor plugin;

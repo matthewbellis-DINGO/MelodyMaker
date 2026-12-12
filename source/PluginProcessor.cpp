@@ -357,14 +357,15 @@ void PluginProcessor::generateMelody()
             seed = 1 + juce::Random::getSystemRandom().nextInt (99999);
         while (seed == melody.seed);
 
-        // Over chords made with the same key, scale and mood, use the chords' scale,
-        // so "From mood" can't pick a different one for the melody
-        auto generateWith = settings;
-        const auto& cs = progression.settings;
-        if (! progression.isEmpty() && cs.key == settings.key && cs.scaleChoice == settings.scaleChoice && cs.mood == settings.mood)
-            generateWith.scaleChoice = progression.scale;
-
-        melody = Engine::generate (generateWith, seed);
+        if (! progression.isEmpty())
+        {
+            // Over the chords: as long as they are, in their key and scale, fitted to each chord
+            melody = TopLine::write (settings, progression, seed);
+        }
+        else
+        {
+            melody = Engine::generate (settings, seed);
+        }
         melody.settings = settings;
         melodyName = autoName (melody);
     }
@@ -453,6 +454,8 @@ juce::ValueTree PluginProcessor::melodyToTree (const Engine::Melody& m)
     tree.setProperty ("seed", m.seed, nullptr);
     tree.setProperty ("lowestPitch", m.lowestPitch, nullptr);
     tree.setProperty ("highestPitch", m.highestPitch, nullptr);
+    tree.setProperty ("steps", m.steps, nullptr);
+    tree.setProperty ("overChords", m.overChords, nullptr);
 
     for (const auto& note : m.notes)
     {
@@ -573,6 +576,8 @@ Engine::Melody PluginProcessor::treeToMelody (const juce::ValueTree& tree)
     m.seed = (juce::int64) tree.getProperty ("seed", 0);
     m.lowestPitch = tree.getProperty ("lowestPitch", 55);
     m.highestPitch = tree.getProperty ("highestPitch", 79);
+    m.steps = tree.getProperty ("steps", 0);                               // from v0.0.12 (stage 7)
+    m.overChords = (juce::int64) tree.getProperty ("overChords", juce::int64 (0));
 
     for (const auto& child : tree)
     {

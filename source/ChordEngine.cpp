@@ -1277,4 +1277,21 @@ namespace Chords
     {
         return appendChords (progression, progression.chords);
     }
+    juce::int64 fingerprint (const Progression& progression)
+    {
+        juce::uint64 hash = 1469598103934665603ULL; // FNV-1a
+        const auto add = [&hash] (int value) { hash = (hash ^ (juce::uint64) (juce::uint32) value) * 1099511628211ULL; };
+        add (progression.settings.key);
+        add (progression.scale);
+        for (const auto& chord : progression.chords)
+        {
+            add (chord.root);
+            add ((int) chord.quality);
+            add ((int) chord.seventh);
+            add ((int) chord.upper);
+            add (chord.start);
+            add (chord.length);
+        }
+        return hash == 0 ? 1 : (juce::int64) hash;
+    }
 }

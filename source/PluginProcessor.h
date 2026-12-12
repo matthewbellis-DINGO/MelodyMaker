@@ -4,6 +4,7 @@
 #include "Params.h"
 #include "MelodyEngine.h"
 #include "ChordEngine.h"
+#include "TopLine.h"
 
 class PluginProcessor : public juce::AudioProcessor
 {
@@ -53,7 +54,7 @@ public:
     void deleteChord (int index);
     bool copyLoop (bool everything);          // Copy loop: the loop once more, or everything again
 
-    void generateMelody();                    // a new seed with the current settings (and the chords' scale)
+    void generateMelody();                    // a new seed: over the chords when there are some (stage 7), else on its own
     Engine::Melody getMelody() const;         // a copy, safe to call from any thread
     Engine::Settings currentSettings() const; // what Generate would use right now
     int octaveShift() const;                  // the Octave setting, -3 to +3

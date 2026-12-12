@@ -151,6 +151,10 @@ namespace Chords
 
     Progression generate (const Engine::Settings& settings, juce::int64 seed);
 
+    // Changes whenever the chords or their timing do (not their voicing): so the window
+    // can tell when a melody was written over different chords. Never 0.
+    juce::int64 fingerprint (const Progression&);
+
     // As notes, for MIDI export and drawing
     std::vector<Engine::Note> chordNotes (const Progression&);
     std::vector<Engine::Note> bassNotes (const Progression&);
