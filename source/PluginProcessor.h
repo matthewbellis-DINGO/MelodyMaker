@@ -3,6 +3,7 @@
 #include <juce_audio_processors/juce_audio_processors.h>
 #include "Params.h"
 #include "MelodyEngine.h"
+#include "ChordEngine.h"
 
 class PluginProcessor : public juce::AudioProcessor
 {
@@ -40,27 +41,34 @@ public:
     juce::AudioProcessorValueTreeState apvts { *this, nullptr, "MelodyMakerState", Params::createLayout() };
 
     //==============================================================================
-    // The melody. Also saved with the DAW project.
-    void generateMelody();                    // a new seed with the current settings
+    // The idea: a chord progression and a melody. Both are saved with the DAW project.
+    void generateChords();                    // a new progression with the current settings
+    Chords::Progression getProgression() const;
+
+    void generateMelody();                    // a new seed with the current settings (and the chords' scale)
     Engine::Melody getMelody() const;         // a copy, safe to call from any thread
     Engine::Settings currentSettings() const; // what Generate would use right now
     int octaveShift() const;                  // the Octave setting, -3 to +3
 
-    // The melody's name: used for the dragged clip. Generate resets it to autoName().
+    // The idea's name: used for the dragged clips. New chords or New melody resets it to autoName().
     juce::String getMelodyName() const;
     void setMelodyName (const juce::String& newName);
-    static juce::String autoName (const Engine::Melody&); // e.g. "Melody Maker A Phrygian 48213"
+    static juce::String autoName (const Engine::Settings&, int scale, juce::int64 seed); // e.g. "Melody Maker A Phrygian 48213"
+    static juce::String autoName (const Engine::Melody&);
 
     // The project's tempo, as last reported by the DAW (120 until it says otherwise)
     double getHostBpm() const { return hostBpm.load(); }
 
-    juce::ChangeBroadcaster melodyChanged;    // tells the window to redraw
+    juce::ChangeBroadcaster ideaChanged;      // tells the window to redraw
 
 private:
     static juce::ValueTree melodyToTree (const Engine::Melody&);
     static Engine::Melody treeToMelody (const juce::ValueTree&);
+    static juce::ValueTree chordsToTree (const Chords::Progression&);
+    static Chords::Progression treeToChords (const juce::ValueTree&);
 
     Engine::Melody melody;
+    Chords::Progression progression;
     juce::String melodyName;
     juce::CriticalSection melodyLock;
     std::atomic<double> hostBpm { 120.0 };

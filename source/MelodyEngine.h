@@ -43,6 +43,16 @@ namespace Engine
         bool isEmpty() const { return notes.empty(); }
     };
 
+    // Scrambles a seed so nearby seeds (1, 2, 3...) give unrelated random numbers.
+    // salt keeps the melody, scale and chord choices independent of each other.
+    inline juce::int64 mixSeed (juce::int64 seed, juce::uint64 salt)
+    {
+        juce::uint64 z = (juce::uint64) seed + salt * 0x9e3779b97f4a7c15ULL + 0x9e3779b97f4a7c15ULL;
+        z = (z ^ (z >> 30)) * 0xbf58476d1ce4e5b9ULL;
+        z = (z ^ (z >> 27)) * 0x94d049bb133111ebULL;
+        return (juce::int64) (z ^ (z >> 31));
+    }
+
     // Number of entries in Params::scaleChoices, including "From mood"
     inline constexpr int numScaleChoices = 11;
 

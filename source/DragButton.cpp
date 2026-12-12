@@ -5,10 +5,11 @@ namespace
     const juce::Colour accent { 0xff4fb3e0 };
 }
 
-DragButton::DragButton()
+DragButton::DragButton (const juce::String& labelText, const juce::String& tooltip)
+    : label (labelText)
 {
     setMouseCursor (juce::MouseCursor::DraggingHandCursor);
-    setTooltip ("Drag this onto a Waveform track to drop the melody in as a MIDI clip");
+    setTooltip (tooltip);
 }
 
 void DragButton::paint (juce::Graphics& g)
@@ -24,7 +25,7 @@ void DragButton::paint (juce::Graphics& g)
 
     g.setColour (juce::Colours::white.withAlpha (alpha));
     g.setFont (juce::Font (juce::FontOptions (15.0f, juce::Font::bold)));
-    g.drawText ("Drag to DAW", getLocalBounds(), juce::Justification::centred, false);
+    g.drawText (label, getLocalBounds(), juce::Justification::centred, false);
 }
 
 void DragButton::mouseDrag (const juce::MouseEvent& e)

@@ -2,11 +2,11 @@
 
 #include <juce_gui_basics/juce_gui_basics.h>
 
-// The big "Drag to DAW" handle. Dragging it (not clicking) calls onDrag.
+// A drag handle, e.g. "Drag chords". Dragging it (not clicking) calls onDrag.
 class DragButton : public juce::Component, public juce::SettableTooltipClient
 {
 public:
-    DragButton();
+    DragButton (const juce::String& label, const juce::String& tooltip);
 
     std::function<void()> onDrag;
 
@@ -17,5 +17,7 @@ public:
     void enablementChanged() override { repaint(); }
 
 private:
+    juce::String label;
+
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (DragButton)
 };

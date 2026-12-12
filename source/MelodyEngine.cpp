@@ -80,7 +80,7 @@ namespace Engine
         // Dreamy: Dorian or Lydian.
         static const int choices[3][2] = { { 1, 2 }, { 5, 9 }, { 8, 3 } };
 
-        juce::Random rng (seed ^ 0x4d6f6f64);
+        juce::Random rng (mixSeed (seed, 2));
         return choices[juce::jlimit (0, 2, mood)][rng.nextBool() ? 1 : 0];
     }
 
@@ -100,7 +100,7 @@ namespace Engine
         melody.lowestPitch = rangeLow;
         melody.highestPitch = rangeHigh;
 
-        juce::Random rng (seed);
+        juce::Random rng (mixSeed (seed, 1));
         const int bars = juce::jmax (1, settings.bars);
         const int totalSteps = bars * stepsPerBar;
         const float busy = juce::jlimit (0.0f, 1.0f, settings.busyness);

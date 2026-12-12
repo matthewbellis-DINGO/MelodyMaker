@@ -179,11 +179,12 @@ void PluginProcessor::getStateInformation (juce::MemoryBlock& destData)
     {
         const juce::ScopedLock lock (melodyLock);
         if (! melody.isEmpty())
-        {
-            auto tree = melodyToTree (melody);
-            tree.setProperty ("name", melodyName, nullptr);
-            state.appendChild (tree, nullptr);
-        }
+            state.appendChild (melodyToTree (melody), nullptr);
+
+        if (! progression.isEmpty())
+            state.appendChild (chordsToTree (progression), nullptr);
+
+        state.setProperty ("ideaName", melodyName, nullptr);
     }
 
     if (auto xml = state.createXml())
@@ -199,24 +200,57 @@ void PluginProcessor::setStateInformation (const void* data, int sizeInBytes)
 
     auto state = juce::ValueTree::fromXml (*xml);
     auto savedMelody = state.getChildWithName ("Melody");
+    auto savedChords = state.getChildWithName ("Chords");
 
     {
         const juce::ScopedLock lock (melodyLock);
         melody = savedMelody.isValid() ? treeToMelody (savedMelody) : Engine::Melody {};
-        melodyName = savedMelody.getProperty ("name").toString();
+        progression = savedChords.isValid() ? treeToChords (savedChords) : Chords::Progression {};
+
+        // The name moved from the melody to the whole idea in v0.0.6; read either
+        melodyName = state.getProperty ("ideaName", savedMelody.getProperty ("name")).toString();
         if (melodyName.isEmpty() && ! melody.isEmpty())
             melodyName = autoName (melody);
     }
 
-    // The melody lives outside the parameters, so take it out before handing the rest back
+    // The idea lives outside the parameters, so take it out before handing the rest back
     if (savedMelody.isValid())
         state.removeChild (savedMelody, nullptr);
+    if (savedChords.isValid())
+        state.removeChild (savedChords, nullptr);
+    state.removeProperty ("ideaName", nullptr);
 
     apvts.replaceState (state);
-    melodyChanged.sendChangeMessage();
+    ideaChanged.sendChangeMessage();
 }
 
 //==============================================================================
+void PluginProcessor::generateChords()
+{
+    const auto settings = currentSettings();
+
+    {
+        const juce::ScopedLock lock (melodyLock);
+
+        juce::int64 seed;
+        do
+            seed = 1 + juce::Random::getSystemRandom().nextInt (99999);
+        while (seed == progression.seed);
+
+        progression = Chords::generate (settings, seed);
+        melodyName = autoName (settings, progression.scale, seed);
+    }
+
+    ideaChanged.sendChangeMessage();
+    updateHostDisplay (juce::AudioProcessorListener::ChangeDetails().withNonParameterStateChanged (true));
+}
+
+Chords::Progression PluginProcessor::getProgression() const
+{
+    const juce::ScopedLock lock (melodyLock);
+    return progression;
+}
+
 void PluginProcessor::generateMelody()
 {
     const auto settings = currentSettings();
@@ -229,11 +263,19 @@ void PluginProcessor::generateMelody()
             seed = 1 + juce::Random::getSystemRandom().nextInt (99999);
         while (seed == melody.seed);
 
-        melody = Engine::generate (settings, seed);
+        // Over chords made with the same key, scale and mood, use the chords' scale,
+        // so "From mood" can't pick a different one for the melody
+        auto generateWith = settings;
+        const auto& cs = progression.settings;
+        if (! progression.isEmpty() && cs.key == settings.key && cs.scaleChoice == settings.scaleChoice && cs.mood == settings.mood)
+            generateWith.scaleChoice = progression.scale;
+
+        melody = Engine::generate (generateWith, seed);
+        melody.settings = settings;
         melodyName = autoName (melody);
     }
 
-    melodyChanged.sendChangeMessage();
+    ideaChanged.sendChangeMessage();
 
     // Tell the DAW there's something new to save. Without this, a new melody isn't a
     // "change" as far as the DAW knows, so it may close the project without saving it.
@@ -264,10 +306,15 @@ void PluginProcessor::setMelodyName (const juce::String& newName)
     updateHostDisplay (juce::AudioProcessorListener::ChangeDetails().withNonParameterStateChanged (true));
 }
 
+juce::String PluginProcessor::autoName (const Engine::Settings& settings, int scale, juce::int64 seed)
+{
+    return juce::String ("Melody Maker ") + Params::keyChoices[settings.key] + " "
+         + Params::scaleChoices[scale] + " " + juce::String (seed);
+}
+
 juce::String PluginProcessor::autoName (const Engine::Melody& m)
 {
-    return juce::String ("Melody Maker ") + Params::keyChoices[m.settings.key] + " "
-         + Params::scaleChoices[m.scale] + " " + juce::String (m.seed);
+    return autoName (m.settings, m.scale, m.seed);
 }
 
 Engine::Settings PluginProcessor::currentSettings() const
@@ -312,6 +359,71 @@ juce::ValueTree PluginProcessor::melodyToTree (const Engine::Melody& m)
     }
 
     return tree;
+}
+
+juce::ValueTree PluginProcessor::chordsToTree (const Chords::Progression& p)
+{
+    juce::ValueTree tree ("Chords");
+    tree.setProperty ("bars", p.settings.bars, nullptr);
+    tree.setProperty ("key", p.settings.key, nullptr);
+    tree.setProperty ("scaleChoice", p.settings.scaleChoice, nullptr);
+    tree.setProperty ("mood", p.settings.mood, nullptr);
+    tree.setProperty ("busyness", juce::roundToInt (p.settings.busyness * 100.0f), nullptr);
+    tree.setProperty ("scale", p.scale, nullptr);
+    tree.setProperty ("seed", p.seed, nullptr);
+
+    for (const auto& chord : p.chords)
+    {
+        juce::StringArray voicing;
+        for (int pitch : chord.voicing)
+            voicing.add (juce::String (pitch));
+
+        juce::ValueTree child ("Chord");
+        child.setProperty ("root", chord.root, nullptr);
+        child.setProperty ("quality", (int) chord.quality, nullptr);
+        child.setProperty ("seventh", (int) chord.seventh, nullptr);
+        child.setProperty ("upper", (int) chord.upper, nullptr);
+        child.setProperty ("start", chord.start, nullptr);
+        child.setProperty ("length", chord.length, nullptr);
+        child.setProperty ("voicing", voicing.joinIntoString (" "), nullptr);
+        tree.appendChild (child, nullptr);
+    }
+
+    return tree;
+}
+
+Chords::Progression PluginProcessor::treeToChords (const juce::ValueTree& tree)
+{
+    Chords::Progression p;
+    p.settings.bars = tree.getProperty ("bars", 4);
+    p.settings.key = tree.getProperty ("key", 0);
+    p.settings.scaleChoice = tree.getProperty ("scaleChoice", 0);
+    p.settings.mood = tree.getProperty ("mood", 0);
+    p.settings.busyness = (float) (int) tree.getProperty ("busyness", 50) / 100.0f;
+    p.scale = tree.getProperty ("scale", 1);
+    p.seed = (juce::int64) tree.getProperty ("seed", 0);
+
+    for (const auto& child : tree)
+    {
+        if (! child.hasType ("Chord"))
+            continue;
+
+        Chords::Chord chord;
+        chord.root = child.getProperty ("root", 0);
+        chord.quality = (Chords::Quality) (int) child.getProperty ("quality", 0);
+        chord.seventh = (Chords::Seventh) (int) child.getProperty ("seventh", 0);
+        chord.upper = (Chords::Upper) (int) child.getProperty ("upper", 0);
+        chord.start = child.getProperty ("start", 0);
+        chord.length = child.getProperty ("length", 16);
+
+        for (const auto& token : juce::StringArray::fromTokens (child.getProperty ("voicing").toString(), " ", {}))
+            if (token.isNotEmpty())
+                chord.voicing.push_back (token.getIntValue());
+
+        p.chords.push_back (chord);
+    }
+
+    return p;
 }
 
 Engine::Melody PluginProcessor::treeToMelody (const juce::ValueTree& tree)

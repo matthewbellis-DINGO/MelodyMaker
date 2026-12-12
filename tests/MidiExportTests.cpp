@@ -1,4 +1,5 @@
 #include <MidiExport.h>
+#include <ChordEngine.h>
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/catch_approx.hpp>
 
@@ -131,4 +132,23 @@ TEST_CASE ("A written file reads back with the same notes", "[midi]")
     CHECK (awkward.hasFileExtension (".mid"));
 
     folder.deleteRecursively();
+}
+
+TEST_CASE ("A chord clip has every chord note, held for the chord's length", "[midi][chords]")
+{
+    Engine::Settings settings;
+    settings.bars = 4;
+    settings.key = 9;
+    settings.mood = 2; // Dreamy: 7ths and 9ths, so lots of notes
+    const auto progression = Chords::generate (settings, 31);
+    const auto expected = Chords::chordNotes (progression);
+
+    auto notes = notesIn (MidiExport::createMidiFile (expected, progression.totalSteps(), 0, 120.0, "Chords"));
+    auto sorted = expected;
+    auto byTimeThenPitch = [] (const Engine::Note& a, const Engine::Note& b) { return std::tie (a.start, a.pitch) < std::tie (b.start, b.pitch); };
+    std::sort (notes.begin(), notes.end(), byTimeThenPitch);
+    std::sort (sorted.begin(), sorted.end(), byTimeThenPitch);
+
+    REQUIRE (notes.size() == sorted.size());
+    CHECK ((notes == sorted));
 }

@@ -1,0 +1,54 @@
+#pragma once
+
+#include <juce_core/juce_core.h>
+#include "MelodyEngine.h"
+
+// The chord engine. Like the melody engine: plain code, no UI, and the same
+// settings + seed always give the same progression.
+namespace Chords
+{
+    enum class Quality { major, minor, diminished, augmented, sus2, sus4 };
+    enum class Seventh { none, minor7, major7 };             // a flat 7th or a natural 7th
+    enum class Upper { none, ninth, eleventh, thirteenth };  // with no 7th these are add9, add11, add13
+
+    struct Chord
+    {
+        int root = 0; // pitch class: 0 = C ... 11 = B
+        Quality quality = Quality::major;
+        Seventh seventh = Seventh::none;
+        Upper upper = Upper::none;
+        int start = 0;            // in 16th-note steps
+        int length = 16;          // in 16th-note steps
+        std::vector<int> voicing; // the MIDI notes it plays, low to high
+
+        bool sameHarmony (const Chord& other) const; // same root, quality, 7th and upper notes
+        bool operator== (const Chord&) const = default;
+    };
+
+    struct Progression
+    {
+        Engine::Settings settings; // the settings it was written with (busyness isn't used)
+        int scale = 1;             // the scale actually used (From mood resolved)
+        juce::int64 seed = 0;
+        std::vector<Chord> chords;
+
+        int totalSteps() const { return settings.bars * Engine::stepsPerBar; }
+        bool isEmpty() const { return chords.empty(); }
+    };
+
+    std::vector<int> intervals (const Chord&);       // semitones above the root, low to high
+    juce::String name (const Chord&);                 // e.g. "Am", "Fmaj7", "G7", "Cadd9", "Bm7b5"
+    const std::vector<int>& parentScale (int scale);  // the 7-note scale chords are built from
+
+    // Chooses the notes for a chord so each note moves as little as possible from
+    // the previous chord, like a keys player would. Empty previous = the first chord.
+    std::vector<int> voice (const Chord& chord, const std::vector<int>& previous);
+
+    int bassNote (const Chord&); // the root, between C2 and B2 (MIDI 36 to 47)
+
+    Progression generate (const Engine::Settings& settings, juce::int64 seed);
+
+    // As notes, for MIDI export and drawing
+    std::vector<Engine::Note> chordNotes (const Progression&);
+    std::vector<Engine::Note> bassNotes (const Progression&);
+}

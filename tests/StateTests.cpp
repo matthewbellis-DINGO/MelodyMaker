@@ -132,6 +132,46 @@ TEST_CASE ("A renamed melody keeps its name after reopening", "[state][melody]")
     CHECK (reopened.getMelodyName().startsWith ("Melody Maker "));
 }
 
+TEST_CASE ("Chords survive saving and reopening", "[state][chords]")
+{
+    PluginProcessor original;
+    set (original, Params::bars, 3.0f); // 16 bars
+    set (original, Params::mood, 2.0f); // Dreamy
+    original.generateChords();
+    original.generateMelody();
+    const auto before = original.getProgression();
+    REQUIRE (before.chords.size() == 16);
+
+    juce::MemoryBlock saved;
+    original.getStateInformation (saved);
+
+    PluginProcessor reopened;
+    reopened.setStateInformation (saved.getData(), (int) saved.getSize());
+    const auto after = reopened.getProgression();
+
+    CHECK (after.seed == before.seed);
+    CHECK (after.scale == before.scale);
+    CHECK ((after.settings == before.settings));
+    CHECK ((after.chords == before.chords));
+    CHECK ((reopened.getMelody().notes == original.getMelody().notes));
+    CHECK (reopened.getMelodyName() == original.getMelodyName());
+}
+
+TEST_CASE ("A new melody uses the chords' scale", "[chords][melody]")
+{
+    // With "From mood", chords and melody could each pick a different scale.
+    // The melody follows the chords so they always agree.
+    for (int attempt = 0; attempt < 10; ++attempt)
+    {
+        PluginProcessor plugin;
+        set (plugin, Params::mood, 2.0f); // Dreamy: Dorian or Lydian
+        plugin.generateChords();
+        plugin.generateMelody();
+        CHECK (plugin.getMelody().scale == plugin.getProgression().scale);
+        CHECK ((plugin.getMelody().settings == plugin.currentSettings())); // no false "settings changed"
+    }
+}
+
 TEST_CASE ("Generate uses the current settings and a new seed each time", "[melody]")
 {
     PluginProcessor plugin;

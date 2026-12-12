@@ -5,7 +5,14 @@ namespace
 {
     const juce::Colour background { 0xff1e1f26 };
     const juce::Colour accent { 0xff4fb3e0 };
+    const juce::Colour chordAccent { 0xffb48ce8 };
     const juce::Colour panel { 0xff272934 };
+
+    void styleButton (juce::TextButton& button, juce::Colour colour)
+    {
+        button.setColour (juce::TextButton::buttonColourId, colour.darker (0.35f));
+        button.setColour (juce::TextButton::textColourOffId, juce::Colours::white);
+    }
 }
 
 PluginEditor::PluginEditor (PluginProcessor& p)
@@ -25,54 +32,62 @@ PluginEditor::PluginEditor (PluginProcessor& p)
     setUpChoice (octaveBox, Params::octave, octaveAttachment);
 
     busynessSlider.setTextBoxStyle (juce::Slider::TextBoxRight, false, 56, 24);
+    busynessSlider.setTooltip ("How many notes the melody has");
     addAndMakeVisible (busynessSlider);
     busynessAttachment = std::make_unique<SliderAttachment> (processorRef.apvts, Params::busyness, busynessSlider);
+    octaveBox.setTooltip ("Moves the melody up or down without rewriting it");
 
-    generateButton.setColour (juce::TextButton::buttonColourId, accent.darker (0.3f));
-    generateButton.setColour (juce::TextButton::textColourOffId, juce::Colours::white);
-    generateButton.onClick = [this] { processorRef.generateMelody(); };
-    generateButton.setTooltip ("Write a new melody with the settings above");
-    addAndMakeVisible (generateButton);
+    styleButton (newChordsButton, chordAccent);
+    newChordsButton.setTooltip ("Write a new chord progression with the settings above");
+    newChordsButton.onClick = [this] { processorRef.generateChords(); };
+    addAndMakeVisible (newChordsButton);
 
-    // The melody's name, which becomes the clip's name in Waveform
-    nameEditor.setTextToShowWhenEmpty ("Name this melody", juce::Colours::white.withAlpha (0.35f));
+    styleButton (newMelodyButton, accent);
+    newMelodyButton.setTooltip ("Write a new melody with the settings above");
+    newMelodyButton.onClick = [this] { processorRef.generateMelody(); };
+    addAndMakeVisible (newMelodyButton);
+
+    // The idea's name, which names the clips you drag into Waveform
+    nameEditor.setTextToShowWhenEmpty ("Name this idea", juce::Colours::white.withAlpha (0.35f));
     nameEditor.setColour (juce::TextEditor::backgroundColourId, panel);
     nameEditor.setColour (juce::TextEditor::outlineColourId, juce::Colours::white.withAlpha (0.15f));
     nameEditor.setFont (juce::Font (juce::FontOptions (15.0f)));
     nameEditor.setIndents (8, 6);
-    nameEditor.setTooltip ("The clip's name when you drag it into Waveform");
+    nameEditor.setTooltip ("Names the clips you drag in: \"<name> chords\", \"<name> melody\", \"<name> bass\"");
     nameEditor.onTextChange = [this] { processorRef.setMelodyName (nameEditor.getText()); };
     nameEditor.onReturnKey = [this] { unfocusAllComponents(); };
     addAndMakeVisible (nameEditor);
 
-    dragButton.onDrag = [this] { startMidiDrag(); };
-    pianoRoll.onDrag = [this] { startMidiDrag(); };
-    addAndMakeVisible (dragButton);
+    dragChords.onDrag = [this] { startDrag (DragKind::chords); };
+    dragMelody.onDrag = [this] { startDrag (DragKind::melody); };
+    dragBass.onDrag = [this] { startDrag (DragKind::bass); };
+    addAndMakeVisible (dragChords);
+    addAndMakeVisible (dragMelody);
+    addAndMakeVisible (dragBass);
 
     infoLabel.setColour (juce::Label::textColourId, juce::Colours::white.withAlpha (0.7f));
     addAndMakeVisible (infoLabel);
 
-    hintLabel.setText ("Settings changed: press Generate", juce::dontSendNotification);
     hintLabel.setJustificationType (juce::Justification::centredRight);
     hintLabel.setColour (juce::Label::textColourId, juce::Colour (0xffe8b34f));
     addChildComponent (hintLabel);
 
     addAndMakeVisible (pianoRoll);
 
-    // Show whatever melody the plugin already has (from the saved project, say)
-    processorRef.melodyChanged.addChangeListener (this);
+    // Show whatever idea the plugin already has (from the saved project, say)
+    processorRef.ideaChanged.addChangeListener (this);
     changeListenerCallback (nullptr);
     startTimerHz (10);
 
     // Make sure that before the constructor has finished, you've set the
     // editor's size to whatever you need it to be.
-    setSize (880, 560);
+    setSize (880, 620);
 }
 
 PluginEditor::~PluginEditor()
 {
     stopTimer();
-    processorRef.melodyChanged.removeChangeListener (this);
+    processorRef.ideaChanged.removeChangeListener (this);
 }
 
 void PluginEditor::setUpLabel (juce::Label& label, const juce::String& text)
@@ -106,31 +121,54 @@ void PluginEditor::setUpChoice (juce::ComboBox& box, const juce::String& paramID
 void PluginEditor::changeListenerCallback (juce::ChangeBroadcaster*)
 {
     shownMelody = processorRef.getMelody();
-    pianoRoll.setMelody (shownMelody);
+    shownChords = processorRef.getProgression();
+    pianoRoll.setIdea (shownMelody, shownChords);
 
     const bool hasMelody = ! shownMelody.isEmpty();
+    const bool hasChords = ! shownChords.isEmpty();
     nameEditor.setText (processorRef.getMelodyName(), false);
-    nameEditor.setEnabled (hasMelody);
-    dragButton.setEnabled (hasMelody);
+    nameEditor.setEnabled (hasMelody || hasChords);
+    dragMelody.setEnabled (hasMelody);
+    dragChords.setEnabled (hasChords);
+    dragBass.setEnabled (hasChords);
 
     updateInfo();
     timerCallback();
 }
 
-void PluginEditor::startMidiDrag()
+void PluginEditor::startDrag (DragKind kind)
 {
     if (isDragging)
         return;
 
-    const auto melody = processorRef.getMelody();
-    if (melody.isEmpty())
+    std::vector<Engine::Note> notes;
+    int totalSteps = 0, octave = 0;
+    juce::String suffix;
+
+    if (kind == DragKind::melody)
+    {
+        const auto melody = processorRef.getMelody();
+        notes = melody.notes;
+        totalSteps = melody.totalSteps();
+        octave = processorRef.octaveShift();
+        suffix = " melody";
+    }
+    else
+    {
+        const auto progression = processorRef.getProgression();
+        notes = kind == DragKind::chords ? Chords::chordNotes (progression) : Chords::bassNotes (progression);
+        totalSteps = progression.totalSteps();
+        suffix = kind == DragKind::chords ? " chords" : " bass";
+    }
+
+    if (notes.empty())
         return;
 
     auto name = nameEditor.getText().trim();
     if (name.isEmpty())
-        name = PluginProcessor::autoName (melody);
+        name = "Melody Maker";
 
-    const auto file = MidiExport::writeToFolder (melody, processorRef.octaveShift(), processorRef.getHostBpm(), name, MidiExport::dragFolder());
+    const auto file = MidiExport::writeToFolder (notes, totalSteps, octave, processorRef.getHostBpm(), name + suffix, MidiExport::dragFolder());
     if (! file.existsAsFile())
     {
         infoLabel.setText ("Couldn't create the MIDI file to drag. Try again?", juce::dontSendNotification);
@@ -155,31 +193,54 @@ void PluginEditor::timerCallback()
         updateInfo();
     }
 
-    // The melody stays until Generate is pressed. Say so when the settings no longer match it.
-    const bool settingsChanged = ! shownMelody.isEmpty() && ! (processorRef.currentSettings() == shownMelody.settings);
-    if (settingsChanged != hintLabel.isVisible())
-        hintLabel.setVisible (settingsChanged);
+    // Chords and melody stay until you ask for new ones. Say so when the settings
+    // no longer match them.
+    const auto current = processorRef.currentSettings();
+    const auto& cs = shownChords.settings;
+    const bool chordsChanged = ! shownChords.isEmpty()
+                            && (cs.bars != current.bars || cs.key != current.key || cs.scaleChoice != current.scaleChoice || cs.mood != current.mood);
+    const bool melodyChanged = ! shownMelody.isEmpty() && ! (current == shownMelody.settings);
+
+    juce::String hint;
+    if (chordsChanged && melodyChanged)
+        hint = "Settings changed: press New chords and New melody";
+    else if (chordsChanged)
+        hint = "Settings changed: press New chords";
+    else if (melodyChanged)
+        hint = "Settings changed: press New melody";
+
+    if (hint != hintLabel.getText())
+        hintLabel.setText (hint, juce::dontSendNotification);
+    hintLabel.setVisible (hint.isNotEmpty());
 }
 
 void PluginEditor::updateInfo()
 {
-    if (shownMelody.isEmpty())
+    if (shownMelody.isEmpty() && shownChords.isEmpty())
     {
         infoLabel.setText ({}, juce::dontSendNotification);
         return;
     }
 
-    const auto& s = shownMelody.settings;
-    juce::String text = Params::keyChoices[s.key] + " " + Params::scaleChoices[shownMelody.scale];
+    const auto& s = shownChords.isEmpty() ? shownMelody.settings : shownChords.settings;
+    const int scale = shownChords.isEmpty() ? shownMelody.scale : shownChords.scale;
+
+    juce::String text = Params::keyChoices[s.key] + " " + Params::scaleChoices[scale];
     if (s.scaleChoice == 0)
         text << " (from mood)";
 
-    text << "  |  " << s.bars << " bars  |  " << (int) shownMelody.notes.size() << " notes";
+    text << "  |  " << s.bars << " bars";
 
-    if (shownOctave != 0)
-        text << "  |  octave " << Params::octaveChoices[shownOctave + Params::defaultOctaveIndex];
+    if (! shownChords.isEmpty())
+        text << "  |  " << (int) shownChords.chords.size() << " chords";
 
-    text << "  |  seed " << juce::String (shownMelody.seed);
+    if (! shownMelody.isEmpty())
+    {
+        text << "  |  melody: " << (int) shownMelody.notes.size() << " notes";
+        if (shownOctave != 0)
+            text << ", octave " << Params::octaveChoices[shownOctave + Params::defaultOctaveIndex];
+    }
+
     infoLabel.setText (text, juce::dontSendNotification);
 }
 
@@ -195,7 +256,7 @@ void PluginEditor::paint (juce::Graphics& g)
 
     g.setColour (juce::Colours::white.withAlpha (0.6f));
     g.setFont (juce::Font (juce::FontOptions (15.0f)));
-    g.drawText (juce::String ("v") + VERSION + " - stage 4: drag out", header, juce::Justification::centredLeft, false);
+    g.drawText (juce::String ("v") + VERSION + " - stage 5: chord progressions", header, juce::Justification::centredLeft, false);
 }
 
 void PluginEditor::resized()
@@ -223,21 +284,30 @@ void PluginEditor::resized()
     busynessLabel.setBounds (row.removeFromTop (22));
     busynessSlider.setBounds (row.removeFromTop (28));
 
-    // Generate, the melody's name and Drag to DAW
+    // New chords, New melody and the idea's name
     area.removeFromTop (16);
     auto actions = area.removeFromTop (34);
-    generateButton.setBounds (actions.removeFromLeft (120));
+    newChordsButton.setBounds (actions.removeFromLeft (120));
+    actions.removeFromLeft (8);
+    newMelodyButton.setBounds (actions.removeFromLeft (120));
     actions.removeFromLeft (12);
-    dragButton.setBounds (actions.removeFromRight (150));
-    actions.removeFromRight (12);
     nameEditor.setBounds (actions);
 
-    // What the melody is, and the settings-changed hint
-    area.removeFromTop (6);
-    auto info = area.removeFromTop (24);
-    hintLabel.setBounds (info.removeFromRight (260));
-    infoLabel.setBounds (info);
+    // The drag handles, and the settings-changed hint
+    area.removeFromTop (8);
+    auto drags = area.removeFromTop (34);
+    dragChords.setBounds (drags.removeFromLeft (140));
+    drags.removeFromLeft (8);
+    dragMelody.setBounds (drags.removeFromLeft (140));
+    drags.removeFromLeft (8);
+    dragBass.setBounds (drags.removeFromLeft (120));
+    drags.removeFromLeft (12);
+    hintLabel.setBounds (drags);
 
-    area.removeFromTop (6);
+    // What the idea is
+    area.removeFromTop (4);
+    infoLabel.setBounds (area.removeFromTop (24));
+
+    area.removeFromTop (4);
     pianoRoll.setBounds (area);
 }

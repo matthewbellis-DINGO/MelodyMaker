@@ -5,7 +5,8 @@
 #include "DragButton.h"
 
 //==============================================================================
-// Stage 4: the settings, Generate, the melody's name, Drag to DAW and the mini piano roll.
+// Stage 5: the settings, New chords / New melody, the idea's name,
+// three drag handles (chords, melody, bass) and the mini piano roll.
 class PluginEditor : public juce::AudioProcessorEditor,
                      private juce::ChangeListener,
                      private juce::Timer
@@ -21,14 +22,15 @@ public:
 private:
     using ComboAttachment = juce::AudioProcessorValueTreeState::ComboBoxAttachment;
     using SliderAttachment = juce::AudioProcessorValueTreeState::SliderAttachment;
+    enum class DragKind { chords, melody, bass };
 
     void setUpLabel (juce::Label& label, const juce::String& text);
     void setUpChoice (juce::ComboBox& box, const juce::String& paramID, std::unique_ptr<ComboAttachment>& attachment);
 
-    void changeListenerCallback (juce::ChangeBroadcaster*) override; // a new melody
+    void changeListenerCallback (juce::ChangeBroadcaster*) override; // new chords or melody
     void timerCallback() override;                                    // settings or Octave changed
     void updateInfo();
-    void startMidiDrag(); // writes the melody to a .mid file and drags it out
+    void startDrag (DragKind kind); // writes a .mid file and drags it out
 
     // This reference is provided as a quick way for your editor to
     // access the processor object that created it.
@@ -38,9 +40,11 @@ private:
     juce::ComboBox barsBox, keyBox, scaleBox, moodBox, octaveBox;
     juce::Slider busynessSlider { juce::Slider::LinearHorizontal, juce::Slider::TextBoxRight };
 
-    juce::TextButton generateButton { "Generate" };
+    juce::TextButton newChordsButton { "New chords" }, newMelodyButton { "New melody" };
     juce::TextEditor nameEditor;
-    DragButton dragButton;
+    DragButton dragChords { "Drag chords", "Drag onto a track to drop the chords in as a MIDI clip" };
+    DragButton dragMelody { "Drag melody", "Drag onto a track to drop the melody in as a MIDI clip" };
+    DragButton dragBass { "Drag bass", "Drag onto a track to drop each chord's root in, low, as a bass clip" };
     juce::Label infoLabel, hintLabel;
     PianoRoll pianoRoll;
     juce::TooltipWindow tooltipWindow { this, 600 };
@@ -51,6 +55,7 @@ private:
     std::unique_ptr<SliderAttachment> busynessAttachment;
 
     Engine::Melody shownMelody;
+    Chords::Progression shownChords;
     int shownOctave = 0;
     bool isDragging = false;
     juce::Rectangle<int> headerArea;

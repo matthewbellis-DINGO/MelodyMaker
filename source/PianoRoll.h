@@ -1,24 +1,21 @@
 #pragma once
 
 #include <juce_gui_basics/juce_gui_basics.h>
-#include "MelodyEngine.h"
+#include "ChordEngine.h"
 
-// Draws a melody as a mini piano roll: bars across, pitch up the side.
-// Rows in the scale are shaded, root notes most of all.
+// Draws the idea as a mini piano roll: bars across, pitch up the side.
+// Chord names run along the top, chord notes are soft blocks, and the melody sits on top.
 class PianoRoll : public juce::Component
 {
 public:
     PianoRoll() = default;
 
-    void setMelody (const Engine::Melody& newMelody);
+    void setIdea (const Engine::Melody& newMelody, const Chords::Progression& newChords);
     void paint (juce::Graphics&) override;
-    void mouseDrag (const juce::MouseEvent&) override;
-
-    // Dragging the roll drags the melody out, the same as the Drag to DAW button
-    std::function<void()> onDrag;
 
 private:
     Engine::Melody melody;
+    Chords::Progression chords;
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (PianoRoll)
 };

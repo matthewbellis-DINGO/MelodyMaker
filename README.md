@@ -18,4 +18,4 @@ The built plugin is copied to `..\VST3\Melody Maker.vst3`.
 
 ## Status
 
-Stage 4 of 10: Generate writes a melody, and Drag to DAW drops it onto a track as a MIDI clip.
+Stage 5 of 10: chord progressions from real pop and dance patterns, plus a melody, each dragged into the DAW as its own MIDI clip (with a separate bass clip).
