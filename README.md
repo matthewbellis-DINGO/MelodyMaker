@@ -18,4 +18,4 @@ The built plugin is copied to `..\VST3\Melody Maker.vst3`.
 
 ## Status
 
-Stage 3 of 10: Generate writes a melody in the chosen key and scale and shows it on a mini piano roll.
+Stage 4 of 10: Generate writes a melody, and Drag to DAW drops it onto a track as a MIDI clip.

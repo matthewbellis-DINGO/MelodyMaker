@@ -103,6 +103,35 @@ TEST_CASE ("Generate tells the DAW there's something new to save", "[state][melo
     CHECK (spy.toldToSave);
 }
 
+TEST_CASE ("A new melody is named after its key, scale and seed", "[melody]")
+{
+    PluginProcessor plugin;
+    set (plugin, Params::key, 9.0f);   // A
+    set (plugin, Params::scale, 9.0f); // Phrygian
+    plugin.generateMelody();
+    const auto melody = plugin.getMelody();
+
+    CHECK (plugin.getMelodyName() == "Melody Maker A Phrygian " + juce::String (melody.seed));
+}
+
+TEST_CASE ("A renamed melody keeps its name after reopening", "[state][melody]")
+{
+    PluginProcessor original;
+    original.generateMelody();
+    original.setMelodyName ("Verse hook");
+
+    juce::MemoryBlock saved;
+    original.getStateInformation (saved);
+
+    PluginProcessor reopened;
+    reopened.setStateInformation (saved.getData(), (int) saved.getSize());
+    CHECK (reopened.getMelodyName() == "Verse hook");
+
+    // A fresh Generate goes back to the automatic name
+    reopened.generateMelody();
+    CHECK (reopened.getMelodyName().startsWith ("Melody Maker "));
+}
+
 TEST_CASE ("Generate uses the current settings and a new seed each time", "[melody]")
 {
     PluginProcessor plugin;

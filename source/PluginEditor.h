@@ -2,9 +2,10 @@
 
 #include "PluginProcessor.h"
 #include "PianoRoll.h"
+#include "DragButton.h"
 
 //==============================================================================
-// Stage 3: the settings, a Generate button and the mini piano roll.
+// Stage 4: the settings, Generate, the melody's name, Drag to DAW and the mini piano roll.
 class PluginEditor : public juce::AudioProcessorEditor,
                      private juce::ChangeListener,
                      private juce::Timer
@@ -27,6 +28,7 @@ private:
     void changeListenerCallback (juce::ChangeBroadcaster*) override; // a new melody
     void timerCallback() override;                                    // settings or Octave changed
     void updateInfo();
+    void startMidiDrag(); // writes the melody to a .mid file and drags it out
 
     // This reference is provided as a quick way for your editor to
     // access the processor object that created it.
@@ -37,8 +39,11 @@ private:
     juce::Slider busynessSlider { juce::Slider::LinearHorizontal, juce::Slider::TextBoxRight };
 
     juce::TextButton generateButton { "Generate" };
+    juce::TextEditor nameEditor;
+    DragButton dragButton;
     juce::Label infoLabel, hintLabel;
     PianoRoll pianoRoll;
+    juce::TooltipWindow tooltipWindow { this, 600 };
 
     // Attachments keep each control and its setting in sync.
     // Declared after the controls, so they're destroyed first.
@@ -47,6 +52,7 @@ private:
 
     Engine::Melody shownMelody;
     int shownOctave = 0;
+    bool isDragging = false;
     juce::Rectangle<int> headerArea;
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (PluginEditor)

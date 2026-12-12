@@ -12,6 +12,10 @@ public:
 
     void setMelody (const Engine::Melody& newMelody);
     void paint (juce::Graphics&) override;
+    void mouseDrag (const juce::MouseEvent&) override;
+
+    // Dragging the roll drags the melody out, the same as the Drag to DAW button
+    std::function<void()> onDrag;
 
 private:
     Engine::Melody melody;

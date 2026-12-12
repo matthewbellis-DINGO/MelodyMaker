@@ -11,7 +11,14 @@ namespace
 void PianoRoll::setMelody (const Engine::Melody& newMelody)
 {
     melody = newMelody;
+    setMouseCursor (melody.isEmpty() ? juce::MouseCursor::NormalCursor : juce::MouseCursor::DraggingHandCursor);
     repaint();
+}
+
+void PianoRoll::mouseDrag (const juce::MouseEvent& e)
+{
+    if (! melody.isEmpty() && e.getDistanceFromDragStart() > 6 && onDrag != nullptr)
+        onDrag();
 }
 
 void PianoRoll::paint (juce::Graphics& g)

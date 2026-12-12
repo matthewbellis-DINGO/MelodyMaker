@@ -46,6 +46,14 @@ public:
     Engine::Settings currentSettings() const; // what Generate would use right now
     int octaveShift() const;                  // the Octave setting, -3 to +3
 
+    // The melody's name: used for the dragged clip. Generate resets it to autoName().
+    juce::String getMelodyName() const;
+    void setMelodyName (const juce::String& newName);
+    static juce::String autoName (const Engine::Melody&); // e.g. "Melody Maker A Phrygian 48213"
+
+    // The project's tempo, as last reported by the DAW (120 until it says otherwise)
+    double getHostBpm() const { return hostBpm.load(); }
+
     juce::ChangeBroadcaster melodyChanged;    // tells the window to redraw
 
 private:
@@ -53,7 +61,9 @@ private:
     static Engine::Melody treeToMelody (const juce::ValueTree&);
 
     Engine::Melody melody;
+    juce::String melodyName;
     juce::CriticalSection melodyLock;
+    std::atomic<double> hostBpm { 120.0 };
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (PluginProcessor)
 };

@@ -125,6 +125,12 @@ void PluginProcessor::processBlock (juce::AudioBuffer<float>& buffer,
 {
     juce::ignoreUnused (midiMessages);
 
+    // Keep track of the project's tempo, for the dragged MIDI clip
+    if (auto* hostPlayHead = getPlayHead())
+        if (auto position = hostPlayHead->getPosition())
+            if (auto bpm = position->getBpm())
+                hostBpm.store (*bpm);
+
     juce::ScopedNoDenormals noDenormals;
     auto totalNumInputChannels  = getTotalNumInputChannels();
     auto totalNumOutputChannels = getTotalNumOutputChannels();
@@ -173,7 +179,11 @@ void PluginProcessor::getStateInformation (juce::MemoryBlock& destData)
     {
         const juce::ScopedLock lock (melodyLock);
         if (! melody.isEmpty())
-            state.appendChild (melodyToTree (melody), nullptr);
+        {
+            auto tree = melodyToTree (melody);
+            tree.setProperty ("name", melodyName, nullptr);
+            state.appendChild (tree, nullptr);
+        }
     }
 
     if (auto xml = state.createXml())
@@ -193,6 +203,9 @@ void PluginProcessor::setStateInformation (const void* data, int sizeInBytes)
     {
         const juce::ScopedLock lock (melodyLock);
         melody = savedMelody.isValid() ? treeToMelody (savedMelody) : Engine::Melody {};
+        melodyName = savedMelody.getProperty ("name").toString();
+        if (melodyName.isEmpty() && ! melody.isEmpty())
+            melodyName = autoName (melody);
     }
 
     // The melody lives outside the parameters, so take it out before handing the rest back
@@ -217,6 +230,7 @@ void PluginProcessor::generateMelody()
         while (seed == melody.seed);
 
         melody = Engine::generate (settings, seed);
+        melodyName = autoName (melody);
     }
 
     melodyChanged.sendChangeMessage();
@@ -230,6 +244,30 @@ Engine::Melody PluginProcessor::getMelody() const
 {
     const juce::ScopedLock lock (melodyLock);
     return melody;
+}
+
+juce::String PluginProcessor::getMelodyName() const
+{
+    const juce::ScopedLock lock (melodyLock);
+    return melodyName;
+}
+
+void PluginProcessor::setMelodyName (const juce::String& newName)
+{
+    {
+        const juce::ScopedLock lock (melodyLock);
+        if (newName == melodyName)
+            return;
+        melodyName = newName;
+    }
+
+    updateHostDisplay (juce::AudioProcessorListener::ChangeDetails().withNonParameterStateChanged (true));
+}
+
+juce::String PluginProcessor::autoName (const Engine::Melody& m)
+{
+    return juce::String ("Melody Maker ") + Params::keyChoices[m.settings.key] + " "
+         + Params::scaleChoices[m.scale] + " " + juce::String (m.seed);
 }
 
 Engine::Settings PluginProcessor::currentSettings() const
