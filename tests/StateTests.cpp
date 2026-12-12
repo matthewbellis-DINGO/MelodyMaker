@@ -27,6 +27,8 @@ TEST_CASE ("Settings start at the planned defaults", "[state]")
     CHECK (Params::scaleChoices[(int) get (plugin, Params::scale)] == "From mood");
     CHECK (Params::moodChoices[(int) get (plugin, Params::mood)] == "Euphoric");
     CHECK (get (plugin, Params::busyness) == 50.0f);
+    CHECK (Params::octaveChoices[(int) get (plugin, Params::octave)] == "0");
+    CHECK (plugin.getMelody().isEmpty());
 }
 
 TEST_CASE ("Settings survive saving and reopening", "[state]")
@@ -37,6 +39,7 @@ TEST_CASE ("Settings survive saving and reopening", "[state]")
     set (original, Params::scale, 7.0f);     // Harmonic minor
     set (original, Params::mood, 1.0f);      // Dark
     set (original, Params::busyness, 80.0f); // 80%
+    set (original, Params::octave, 5.0f);    // +2
 
     // What the DAW does when it saves the project...
     juce::MemoryBlock saved;
@@ -52,6 +55,66 @@ TEST_CASE ("Settings survive saving and reopening", "[state]")
     CHECK (Params::scaleChoices[(int) get (reopened, Params::scale)] == "Harmonic minor");
     CHECK (Params::moodChoices[(int) get (reopened, Params::mood)] == "Dark");
     CHECK (get (reopened, Params::busyness) == 80.0f);
+    CHECK (Params::octaveChoices[(int) get (reopened, Params::octave)] == "+2");
+}
+
+TEST_CASE ("The melody survives saving and reopening", "[state][melody]")
+{
+    PluginProcessor original;
+    set (original, Params::bars, 2.0f); // 8 bars
+    original.generateMelody();
+    const auto before = original.getMelody();
+    REQUIRE (! before.isEmpty());
+
+    juce::MemoryBlock saved;
+    original.getStateInformation (saved);
+
+    PluginProcessor reopened;
+    reopened.setStateInformation (saved.getData(), (int) saved.getSize());
+    const auto after = reopened.getMelody();
+
+    CHECK (after.seed == before.seed);
+    CHECK (after.scale == before.scale);
+    CHECK ((after.settings == before.settings));
+    CHECK ((after.notes == before.notes));
+
+    // ...and the settings still match it, so no "settings changed" hint after reopening
+    CHECK ((reopened.currentSettings() == after.settings));
+}
+
+TEST_CASE ("Generate tells the DAW there's something new to save", "[state][melody]")
+{
+    struct ChangeSpy : juce::AudioProcessorListener
+    {
+        bool toldToSave = false;
+        void audioProcessorParameterChanged (juce::AudioProcessor*, int, float) override {}
+        void audioProcessorChanged (juce::AudioProcessor*, const ChangeDetails& details) override
+        {
+            toldToSave = toldToSave || details.nonParameterStateChanged;
+        }
+    };
+
+    PluginProcessor plugin;
+    ChangeSpy spy;
+    plugin.addListener (&spy);
+    plugin.generateMelody();
+    plugin.removeListener (&spy);
+
+    CHECK (spy.toldToSave);
+}
+
+TEST_CASE ("Generate uses the current settings and a new seed each time", "[melody]")
+{
+    PluginProcessor plugin;
+    set (plugin, Params::scale, 6.0f); // Minor pentatonic
+    plugin.generateMelody();
+    const auto first = plugin.getMelody();
+    plugin.generateMelody();
+    const auto second = plugin.getMelody();
+
+    CHECK (Params::scaleChoices[first.scale] == "Minor pentatonic");
+    CHECK ((first.settings == plugin.currentSettings()));
+    CHECK (first.seed != second.seed);
 }
 
 TEST_CASE ("Bad saved data is ignored", "[state]")

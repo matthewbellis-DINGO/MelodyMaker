@@ -18,4 +18,4 @@ The built plugin is copied to `..\VST3\Melody Maker.vst3`.
 
 ## Status
 
-Stage 2 of 8: bars, key, scale, mood and busyness controls that save with the project.
+Stage 3 of 10: Generate writes a melody in the chosen key and scale and shows it on a mini piano roll.

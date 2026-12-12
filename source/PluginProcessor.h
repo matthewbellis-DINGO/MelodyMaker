@@ -2,6 +2,7 @@
 
 #include <juce_audio_processors/juce_audio_processors.h>
 #include "Params.h"
+#include "MelodyEngine.h"
 
 class PluginProcessor : public juce::AudioProcessor
 {
@@ -38,6 +39,21 @@ public:
     // All of the plugin's settings (see Params.h). Saved with the DAW project.
     juce::AudioProcessorValueTreeState apvts { *this, nullptr, "MelodyMakerState", Params::createLayout() };
 
+    //==============================================================================
+    // The melody. Also saved with the DAW project.
+    void generateMelody();                    // a new seed with the current settings
+    Engine::Melody getMelody() const;         // a copy, safe to call from any thread
+    Engine::Settings currentSettings() const; // what Generate would use right now
+    int octaveShift() const;                  // the Octave setting, -3 to +3
+
+    juce::ChangeBroadcaster melodyChanged;    // tells the window to redraw
+
 private:
+    static juce::ValueTree melodyToTree (const Engine::Melody&);
+    static Engine::Melody treeToMelody (const juce::ValueTree&);
+
+    Engine::Melody melody;
+    juce::CriticalSection melodyLock;
+
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (PluginProcessor)
 };

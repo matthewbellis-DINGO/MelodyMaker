@@ -12,7 +12,8 @@ A VST3 instrument plugin that writes a short starter melody, previews it with on
 - CI: GitHub Actions on a public repo (github.com/matthewbellis-DINGO/MelodyMaker). Windows only, no code signing yet.
 - Settings live in `source/Params.h` (IDs, choice lists, defaults) and in the processor's `apvts`. Projects save choices by list position, so never rename an ID or reorder a list: add new choices at the end.
 - Work one stage at a time, and let Matthew test each stage in Waveform before starting the next.
-- Done: stage 1 (empty plugin), stage 2 (controls that save with the project).
+- Done: stage 1 (empty plugin), stage 2 (controls that save with the project), stage 3 (first engine and mini piano roll).
+- `source/MelodyEngine.*` is plain code (no UI): `Engine::generate (settings, seed)` always gives the same melody for the same input. Notes are in 16th-note steps. The melody is saved in the plugin state as a `Melody` child tree, outside the parameters. The Octave setting shifts it when shown or exported, without rewriting it.
 
 ## About This Project
 

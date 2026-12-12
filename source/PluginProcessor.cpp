@@ -164,19 +164,145 @@ juce::AudioProcessorEditor* PluginProcessor::createEditor()
 }
 
 //==============================================================================
-// The DAW calls this when it saves the project: hand over every setting as XML.
+// The DAW calls this when it saves the project: hand over every setting
+// and the current melody as XML.
 void PluginProcessor::getStateInformation (juce::MemoryBlock& destData)
 {
-    if (auto xml = apvts.copyState().createXml())
+    auto state = apvts.copyState();
+
+    {
+        const juce::ScopedLock lock (melodyLock);
+        if (! melody.isEmpty())
+            state.appendChild (melodyToTree (melody), nullptr);
+    }
+
+    if (auto xml = state.createXml())
         copyXmlToBinary (*xml, destData);
 }
 
 // The DAW calls this when it reopens the project, with whatever we handed it above.
 void PluginProcessor::setStateInformation (const void* data, int sizeInBytes)
 {
-    if (auto xml = getXmlFromBinary (data, sizeInBytes))
-        if (xml->hasTagName (apvts.state.getType()))
-            apvts.replaceState (juce::ValueTree::fromXml (*xml));
+    auto xml = getXmlFromBinary (data, sizeInBytes);
+    if (xml == nullptr || ! xml->hasTagName (apvts.state.getType()))
+        return;
+
+    auto state = juce::ValueTree::fromXml (*xml);
+    auto savedMelody = state.getChildWithName ("Melody");
+
+    {
+        const juce::ScopedLock lock (melodyLock);
+        melody = savedMelody.isValid() ? treeToMelody (savedMelody) : Engine::Melody {};
+    }
+
+    // The melody lives outside the parameters, so take it out before handing the rest back
+    if (savedMelody.isValid())
+        state.removeChild (savedMelody, nullptr);
+
+    apvts.replaceState (state);
+    melodyChanged.sendChangeMessage();
+}
+
+//==============================================================================
+void PluginProcessor::generateMelody()
+{
+    const auto settings = currentSettings();
+
+    {
+        const juce::ScopedLock lock (melodyLock);
+
+        juce::int64 seed;
+        do
+            seed = 1 + juce::Random::getSystemRandom().nextInt (99999);
+        while (seed == melody.seed);
+
+        melody = Engine::generate (settings, seed);
+    }
+
+    melodyChanged.sendChangeMessage();
+
+    // Tell the DAW there's something new to save. Without this, a new melody isn't a
+    // "change" as far as the DAW knows, so it may close the project without saving it.
+    updateHostDisplay (juce::AudioProcessorListener::ChangeDetails().withNonParameterStateChanged (true));
+}
+
+Engine::Melody PluginProcessor::getMelody() const
+{
+    const juce::ScopedLock lock (melodyLock);
+    return melody;
+}
+
+Engine::Settings PluginProcessor::currentSettings() const
+{
+    auto value = [this] (const juce::String& id) { return apvts.getRawParameterValue (id)->load(); };
+
+    Engine::Settings settings;
+    settings.bars = Params::barChoices[(int) value (Params::bars)].getIntValue();
+    settings.key = (int) value (Params::key);
+    settings.scaleChoice = (int) value (Params::scale);
+    settings.mood = (int) value (Params::mood);
+    settings.busyness = (float) juce::roundToInt (value (Params::busyness)) / 100.0f;
+    return settings;
+}
+
+int PluginProcessor::octaveShift() const
+{
+    return (int) apvts.getRawParameterValue (Params::octave)->load() - Params::defaultOctaveIndex;
+}
+
+juce::ValueTree PluginProcessor::melodyToTree (const Engine::Melody& m)
+{
+    juce::ValueTree tree ("Melody");
+    tree.setProperty ("bars", m.settings.bars, nullptr);
+    tree.setProperty ("key", m.settings.key, nullptr);
+    tree.setProperty ("scaleChoice", m.settings.scaleChoice, nullptr);
+    tree.setProperty ("mood", m.settings.mood, nullptr);
+    tree.setProperty ("busyness", juce::roundToInt (m.settings.busyness * 100.0f), nullptr); // whole %
+    tree.setProperty ("scale", m.scale, nullptr);
+    tree.setProperty ("seed", m.seed, nullptr);
+    tree.setProperty ("lowestPitch", m.lowestPitch, nullptr);
+    tree.setProperty ("highestPitch", m.highestPitch, nullptr);
+
+    for (const auto& note : m.notes)
+    {
+        juce::ValueTree child ("Note");
+        child.setProperty ("start", note.start, nullptr);
+        child.setProperty ("length", note.length, nullptr);
+        child.setProperty ("pitch", note.pitch, nullptr);
+        child.setProperty ("velocity", note.velocity, nullptr);
+        tree.appendChild (child, nullptr);
+    }
+
+    return tree;
+}
+
+Engine::Melody PluginProcessor::treeToMelody (const juce::ValueTree& tree)
+{
+    Engine::Melody m;
+    m.settings.bars = tree.getProperty ("bars", 4);
+    m.settings.key = tree.getProperty ("key", 0);
+    m.settings.scaleChoice = tree.getProperty ("scaleChoice", 0);
+    m.settings.mood = tree.getProperty ("mood", 0);
+    m.settings.busyness = (float) (int) tree.getProperty ("busyness", 50) / 100.0f;
+    m.scale = tree.getProperty ("scale", 1);
+    m.seed = (juce::int64) tree.getProperty ("seed", 0);
+    m.lowestPitch = tree.getProperty ("lowestPitch", 55);
+    m.highestPitch = tree.getProperty ("highestPitch", 79);
+
+    for (const auto& child : tree)
+    {
+        if (! child.hasType ("Note"))
+            continue;
+
+        Engine::Note note;
+        note.start = child.getProperty ("start", 0);
+        note.length = child.getProperty ("length", 1);
+        note.pitch = child.getProperty ("pitch", 60);
+        note.velocity = child.getProperty ("velocity", 100);
+        m.notes.push_back (note);
+    }
+
+    return m;
 }
 
 //==============================================================================

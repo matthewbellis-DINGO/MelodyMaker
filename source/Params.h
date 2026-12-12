@@ -13,6 +13,7 @@ namespace Params
     inline const juce::String scale { "scale" };
     inline const juce::String mood { "mood" };
     inline const juce::String busyness { "busyness" };
+    inline const juce::String octave { "octave" };
 
     inline const juce::StringArray barChoices { "2", "4", "8", "16" };
 
@@ -35,9 +36,13 @@ namespace Params
 
     inline const juce::StringArray moodChoices { "Euphoric", "Dark", "Dreamy" };
 
-    // Defaults for a new instance: 4 bars, C, From mood, Euphoric, 50%
+    // Moves the whole melody up or down without rewriting it
+    inline const juce::StringArray octaveChoices { "-3", "-2", "-1", "0", "+1", "+2", "+3" };
+
+    // Defaults for a new instance: 4 bars, C, From mood, Euphoric, 50%, octave 0
     inline constexpr int defaultBarsIndex = 1;
     inline constexpr float defaultBusyness = 50.0f;
+    inline constexpr int defaultOctaveIndex = 3;
 
     inline juce::AudioProcessorValueTreeState::ParameterLayout createLayout()
     {
@@ -57,6 +62,8 @@ namespace Params
                 .withLabel ("%")
                 .withStringFromValueFunction ([] (float value, int) { return String (roundToInt (value)) + "%"; })
                 .withValueFromStringFunction ([] (const String& text) { return text.retainCharacters ("0123456789.").getFloatValue(); })));
+
+        layout.add (std::make_unique<AudioParameterChoice> (ParameterID { octave, 1 }, "Octave", octaveChoices, defaultOctaveIndex));
 
         return layout;
     }

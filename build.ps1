@@ -13,6 +13,14 @@ $config   = if ($Release) { "Release" } else { "Debug" }
 $root     = $PSScriptRoot
 $buildDir = Join-Path $root "Builds"
 
+# Waveform keeps the plugin file locked while it's running, which makes the final copy fail
+$waveform = Get-Process -ErrorAction SilentlyContinue | Where-Object { $_.ProcessName -like "Waveform*" }
+if ($waveform) {
+    Write-Host "Waveform is still running. Quit it fully, then build again." -ForegroundColor Yellow
+    Write-Host "(It keeps Melody Maker's file locked, so the new build can't be copied in.)"
+    exit 1
+}
+
 $vswhere = Join-Path ${env:ProgramFiles(x86)} "Microsoft Visual Studio\Installer\vswhere.exe"
 if (-not (Test-Path $vswhere)) { throw "Visual Studio isn't installed." }
 $vs = & $vswhere -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
