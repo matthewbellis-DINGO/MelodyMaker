@@ -124,6 +124,27 @@ void PianoRoll::updateLayout()
     }
 }
 
+float PianoRoll::playheadX (double step) const
+{
+    return (float) chordStripArea.getX() + (float) (step * chordStripArea.getWidth() / juce::jmax (1, totalSteps));
+}
+
+void PianoRoll::setPlayhead (double step)
+{
+    if (std::abs (step - playhead) < 0.01)
+        return;
+
+    // Repaint just the thin strips where the line was and where it is now
+    const auto strip = [this] (double s) {
+        return juce::Rectangle<float> (playheadX (s) - 2.0f, 0.0f, 4.0f, (float) getHeight()).getSmallestIntegerContainer();
+    };
+    if (playhead >= 0.0)
+        repaint (strip (playhead));
+    playhead = step;
+    if (playhead >= 0.0)
+        repaint (strip (playhead));
+}
+
 void PianoRoll::setSelectedChord (int index)
 {
     if (selectedChord != index)
@@ -273,6 +294,15 @@ void PianoRoll::paint (juce::Graphics& g)
 
     for (const auto& l : lanes)
         paintLane (g, l);
+
+    // Where the preview is playing
+    if (playhead >= 0.0 && playhead < (double) totalSteps)
+    {
+        const float x = playheadX (playhead);
+        const float bottom = (float) lanes.back().bounds.getBottom();
+        g.setColour (juce::Colours::white.withAlpha (0.8f));
+        g.drawLine (x, (float) chordStripArea.getY(), x, bottom, 1.5f);
+    }
 }
 
 void PianoRoll::paintLane (juce::Graphics& g, const LaneArea& l) const

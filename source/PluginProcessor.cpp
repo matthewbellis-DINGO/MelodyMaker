@@ -87,9 +87,8 @@ void PluginProcessor::changeProgramName (int index, const juce::String& newName)
 //==============================================================================
 void PluginProcessor::prepareToPlay (double sampleRate, int samplesPerBlock)
 {
-    // Use this method as the place to do any pre-playback
-    // initialisation that you need..
-    juce::ignoreUnused (sampleRate, samplesPerBlock);
+    player.prepare (sampleRate, samplesPerBlock);
+    lastMode = 0;
 }
 
 void PluginProcessor::releaseResources()
@@ -124,38 +123,72 @@ void PluginProcessor::processBlock (juce::AudioBuffer<float>& buffer,
                                               juce::MidiBuffer& midiMessages)
 {
     juce::ignoreUnused (midiMessages);
+    juce::ScopedNoDenormals noDenormals;
+    buffer.clear(); // an instrument: the only sound is the preview
 
-    // Keep track of the project's tempo, for the dragged MIDI clip
+    // Keep track of the project's tempo (for the dragged MIDI clip and the preview),
+    // and whether it's playing
+    bool hostPlaying = false;
+    juce::Optional<double> hostPpq;
     if (auto* hostPlayHead = getPlayHead())
         if (auto position = hostPlayHead->getPosition())
+        {
             if (auto bpm = position->getBpm())
                 hostBpm.store (*bpm);
+            hostPlaying = position->getIsPlaying();
+            hostPpq = position->getPpqPosition();
+        }
 
-    juce::ScopedNoDenormals noDenormals;
-    auto totalNumInputChannels  = getTotalNumInputChannels();
-    auto totalNumOutputChannels = getTotalNumOutputChannels();
+    // The preview: in time with the DAW while it plays (With DAW), otherwise on its own (Play)
+    const double sampleRate = getSampleRate() > 0.0 ? getSampleRate() : 44100.0;
+    const double stepsPerSample = juce::jlimit (20.0, 400.0, hostBpm.load()) / 60.0 * 4.0 / sampleRate;
 
-    // In case we have more outputs than inputs, this code clears any output
-    // channels that didn't contain input data, (because these aren't
-    // guaranteed to be empty - they may contain garbage).
-    // This is here to avoid people getting screaming feedback
-    // when they first compile a plugin, but obviously you don't need to keep
-    // this code if your algorithm always overwrites all the output channels.
-    for (auto i = totalNumInputChannels; i < totalNumOutputChannels; ++i)
-        buffer.clear (i, 0, buffer.getNumSamples());
-
-    // This is the place where you'd normally do the guts of your plugin's
-    // audio processing...
-    // Make sure to reset the state if your inner loop is processing
-    // the samples and the outer loop is handling the channels.
-    // Alternatively, you can process the samples with the channels
-    // interleaved by keeping the same state.
-    for (int channel = 0; channel < totalNumInputChannels; ++channel)
+    int mode = 0;
+    double startStep = 0.0;
+    if (hostPlaying && hostPpq.hasValue() && playWithDaw.load())
     {
-        auto* channelData = buffer.getWritePointer (channel);
-        juce::ignoreUnused (channelData);
-        // ..do something to the data...
+        mode = 2;
+        startStep = *hostPpq * 4.0; // quarter notes to 16ths
     }
+    else if (previewPlaying.load())
+    {
+        mode = 1;
+        if (restartPreview.exchange (false) || lastMode != 1)
+            freeStep = 0.0;
+        startStep = freeStep;
+        freeStep += buffer.getNumSamples() * stepsPerSample;
+    }
+
+    if (mode != lastMode)
+        player.stop();
+    lastMode = mode;
+
+    if (mode == 0)
+    {
+        player.renderTail (buffer);
+        previewStep.store (-1.0);
+        return;
+    }
+
+    const std::array<bool, 3> lanes { laneVisible[0].load(), laneVisible[1].load(), laneVisible[2].load() };
+    previewStep.store (player.render (buffer, startStep, stepsPerSample, lanes, octaveShift()));
+}
+
+void PluginProcessor::setPreviewPlaying (bool shouldPlay)
+{
+    if (shouldPlay)
+        restartPreview.store (true); // Play always starts from the top
+    previewPlaying.store (shouldPlay);
+}
+
+void PluginProcessor::rebuildPreview()
+{
+    std::shared_ptr<const Preview::Sequence> sequence;
+    {
+        const juce::ScopedLock lock (melodyLock);
+        sequence = Preview::makeSequence (melody, progression);
+    }
+    player.setSequence (std::move (sequence));
 }
 
 //==============================================================================
@@ -185,9 +218,10 @@ void PluginProcessor::getStateInformation (juce::MemoryBlock& destData)
             state.appendChild (chordsToTree (progression), nullptr);
 
         state.setProperty ("ideaName", melodyName, nullptr);
-        state.setProperty ("showChords", laneVisible[0], nullptr);
-        state.setProperty ("showMelody", laneVisible[1], nullptr);
-        state.setProperty ("showBass", laneVisible[2], nullptr);
+        state.setProperty ("showChords", laneVisible[0].load(), nullptr);
+        state.setProperty ("showMelody", laneVisible[1].load(), nullptr);
+        state.setProperty ("showBass", laneVisible[2].load(), nullptr);
+        state.setProperty ("playWithDaw", playWithDaw.load(), nullptr);
     }
 
     if (auto xml = state.createXml())
@@ -216,17 +250,21 @@ void PluginProcessor::setStateInformation (const void* data, int sizeInBytes)
             melodyName = autoName (melody);
     }
 
-    laneVisible = { (bool) state.getProperty ("showChords", true), (bool) state.getProperty ("showMelody", true), (bool) state.getProperty ("showBass", true) };
+    laneVisible[0].store ((bool) state.getProperty ("showChords", true));
+    laneVisible[1].store ((bool) state.getProperty ("showMelody", true));
+    laneVisible[2].store ((bool) state.getProperty ("showBass", true));
+    playWithDaw.store ((bool) state.getProperty ("playWithDaw", true)); // from v0.0.13
 
     // The idea lives outside the parameters, so take it out before handing the rest back
     if (savedMelody.isValid())
         state.removeChild (savedMelody, nullptr);
     if (savedChords.isValid())
         state.removeChild (savedChords, nullptr);
-    for (auto property : { "ideaName", "showChords", "showMelody", "showBass" })
+    for (auto property : { "ideaName", "showChords", "showMelody", "showBass", "playWithDaw" })
         state.removeProperty (property, nullptr);
 
     apvts.replaceState (state);
+    rebuildPreview();
     ideaChanged.sendChangeMessage();
 }
 
@@ -247,6 +285,7 @@ void PluginProcessor::generateChords()
         melodyName = autoName (settings, progression.scale, seed);
     }
 
+    rebuildPreview();
     ideaChanged.sendChangeMessage();
     updateHostDisplay (juce::AudioProcessorListener::ChangeDetails().withNonParameterStateChanged (true));
 }
@@ -268,6 +307,7 @@ void PluginProcessor::chordsEdited (std::function<void (Chords::Progression&)> e
             progression.edited = true;
     }
 
+    rebuildPreview();
     ideaChanged.sendChangeMessage();
     updateHostDisplay (juce::AudioProcessorListener::ChangeDetails().withNonParameterStateChanged (true));
 }
@@ -370,6 +410,7 @@ void PluginProcessor::generateMelody()
         melodyName = autoName (melody);
     }
 
+    rebuildPreview();
     ideaChanged.sendChangeMessage();
 
     // Tell the DAW there's something new to save. Without this, a new melody isn't a
@@ -386,7 +427,7 @@ Engine::Melody PluginProcessor::getMelody() const
 void PluginProcessor::setLaneVisible (int lane, bool visible)
 {
     if (lane >= 0 && lane < 3)
-        laneVisible[(size_t) lane] = visible;
+        laneVisible[(size_t) lane].store (visible);
 }
 
 juce::String PluginProcessor::getMelodyName() const

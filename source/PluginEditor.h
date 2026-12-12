@@ -33,6 +33,7 @@ private:
     void changeListenerCallback (juce::ChangeBroadcaster*) override; // new chords or melody
     void timerCallback() override;                                    // settings or Octave changed
     void updateInfo();
+    void updatePlayButton();
     void startDrag (DragKind kind); // writes a .mid file and drags it out
     juce::TextButton* laneToggle (int lane);
     void selectChord (int index); // -1 closes the chord editor
@@ -48,6 +49,7 @@ private:
 
     juce::TextButton newChordsButton { "New chords" }, startBlankButton { "Start blank" }, newMelodyButton { "New melody" };
     juce::TextButton soulButton { "Soul colour" };
+    juce::TextButton playButton, withDawButton { "With DAW" };
     juce::TextButton copyLoopButton;
     juce::TextEditor nameEditor;
     DragButton dragChords { "Drag chords", "Drag onto a track to drop the chords in as a MIDI clip" };
@@ -69,6 +71,7 @@ private:
     Chords::Progression shownChords;
     int shownOctave = 0;
     bool isDragging = false;
+    bool shownPlaying = false;
     int selectedChord = -1;
     juce::Rectangle<int> headerArea;
 

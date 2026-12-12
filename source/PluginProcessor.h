@@ -5,6 +5,7 @@
 #include "MelodyEngine.h"
 #include "ChordEngine.h"
 #include "TopLine.h"
+#include "Preview.h"
 
 class PluginProcessor : public juce::AudioProcessor
 {
@@ -72,6 +73,14 @@ public:
     // The project's tempo, as last reported by the DAW (120 until it says otherwise)
     double getHostBpm() const { return hostBpm.load(); }
 
+    // Preview sound (stage 8). Play loops the idea on its own at the song's tempo;
+    // With DAW (saved with the project) plays it in time whenever the DAW plays.
+    void setPreviewPlaying (bool shouldPlay);
+    bool isPreviewPlaying() const { return previewPlaying.load(); }
+    void setPlayWithDaw (bool shouldFollow) { playWithDaw.store (shouldFollow); }
+    bool isPlayWithDaw() const { return playWithDaw.load(); }
+    double getPreviewStep() const { return previewStep.load(); } // where it's playing in the idea, -1 = silent
+
     juce::ChangeBroadcaster ideaChanged;      // tells the window to redraw
 
 private:
@@ -81,6 +90,7 @@ private:
     // so the progression keeps its name.
     void chordsEdited (std::function<void (Chords::Progression&)> edit, bool marksEdited = true);
     static juce::ValueTree chordsToTree (const Chords::Progression&);
+    void rebuildPreview(); // after any change to the idea
     static Chords::Progression treeToChords (const juce::ValueTree&);
 
     Engine::Melody melody;
@@ -88,7 +98,13 @@ private:
     juce::String melodyName;
     juce::CriticalSection melodyLock;
     std::atomic<double> hostBpm { 120.0 };
-    std::array<bool, 3> laneVisible { true, true, true };
+    std::array<std::atomic<bool>, 3> laneVisible { true, true, true }; // read by the preview, on the audio thread
+
+    Preview::Player player;
+    std::atomic<bool> previewPlaying { false }, playWithDaw { true }, restartPreview { false };
+    std::atomic<double> previewStep { -1.0 };
+    double freeStep = 0.0; // Play's own position, in 16th steps (audio thread)
+    int lastMode = 0;      // 0 silent, 1 Play, 2 with the DAW (audio thread)
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (PluginProcessor)
 };

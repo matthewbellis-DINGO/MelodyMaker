@@ -22,6 +22,7 @@ public:
     std::function<void (int chordIndex)> onChordClicked; // -1 = clicked away from the chords
 
     void setSelectedChord (int index);
+    void setPlayhead (double step); // where the preview is playing, in 16th steps; -1 = not playing
 
     void paint (juce::Graphics&) override;
     void resized() override { updateLayout(); }
@@ -53,6 +54,8 @@ private:
     juce::Rectangle<int> titleArea, barNumberArea, chordStripArea;
     int totalSteps = 64;
     int selectedChord = -1;
+    double playhead = -1.0;
+    float playheadX (double step) const;
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (PianoRoll)
 };

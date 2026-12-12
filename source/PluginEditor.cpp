@@ -112,6 +112,26 @@ PluginEditor::PluginEditor (PluginProcessor& p)
     showLabel.setColour (juce::Label::textColourId, juce::Colours::white.withAlpha (0.5f));
     addAndMakeVisible (showLabel);
 
+    // Preview: Play loops the idea; With DAW plays it in time whenever the DAW plays
+    styleButton (playButton, accent);
+    playButton.setTooltip ("Hear the idea with a simple tone, looped at the song's tempo. Hidden lanes stay quiet");
+    playButton.onClick = [this] {
+        processorRef.setPreviewPlaying (! processorRef.isPreviewPlaying());
+        updatePlayButton();
+    };
+    addAndMakeVisible (playButton);
+    updatePlayButton();
+
+    withDawButton.setClickingTogglesState (true);
+    withDawButton.setColour (juce::TextButton::buttonColourId, panel);
+    withDawButton.setColour (juce::TextButton::buttonOnColourId, accent.darker (0.5f));
+    withDawButton.setColour (juce::TextButton::textColourOffId, juce::Colours::white.withAlpha (0.6f));
+    withDawButton.setColour (juce::TextButton::textColourOnId, juce::Colours::white);
+    withDawButton.setToggleState (processorRef.isPlayWithDaw(), juce::dontSendNotification);
+    withDawButton.setTooltip ("Also play the idea in time whenever Waveform plays. Turn it off once your clips are on their own tracks, so they don't double up");
+    withDawButton.onClick = [this] { processorRef.setPlayWithDaw (withDawButton.getToggleState()); };
+    addAndMakeVisible (withDawButton);
+
     const juce::Colour laneColours[] = { chordAccent, accent, bassAccent };
     for (int lane = 0; lane < 3; ++lane)
     {
@@ -157,7 +177,7 @@ PluginEditor::PluginEditor (PluginProcessor& p)
     // Show whatever idea the plugin already has (from the saved project, say)
     processorRef.ideaChanged.addChangeListener (this);
     changeListenerCallback (nullptr);
-    startTimerHz (10);
+    startTimerHz (30); // smooth enough for the moving play line
 
     // Make sure that before the constructor has finished, you've set the
     // editor's size to whatever you need it to be.
@@ -333,8 +353,22 @@ void PluginEditor::startDrag (DragKind kind)
     });
 }
 
+void PluginEditor::updatePlayButton()
+{
+    shownPlaying = processorRef.isPreviewPlaying();
+    playButton.setButtonText (juce::String::fromUTF8 (shownPlaying ? "\xe2\x96\xa0  Stop" : "\xe2\x96\xb6  Play"));
+}
+
 void PluginEditor::timerCallback()
 {
+    // The preview: the Play button, the With DAW switch (a reopened project can change it)
+    // and the moving line
+    if (processorRef.isPreviewPlaying() != shownPlaying)
+        updatePlayButton();
+    if (withDawButton.getToggleState() != processorRef.isPlayWithDaw())
+        withDawButton.setToggleState (processorRef.isPlayWithDaw(), juce::dontSendNotification);
+    pianoRoll.setPlayhead (processorRef.getPreviewStep());
+
     const int octave = processorRef.octaveShift();
     if (octave != shownOctave)
     {
@@ -470,6 +504,10 @@ void PluginEditor::resized()
     // What the idea is, and the lane toggles
     area.removeFromTop (6);
     auto info = area.removeFromTop (26);
+    playButton.setBounds (info.removeFromLeft (76));
+    info.removeFromLeft (4);
+    withDawButton.setBounds (info.removeFromLeft (80));
+    info.removeFromLeft (10);
     showBass.setBounds (info.removeFromRight (64));
     info.removeFromRight (4);
     showMelody.setBounds (info.removeFromRight (70));
