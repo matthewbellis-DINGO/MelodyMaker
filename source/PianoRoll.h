@@ -3,19 +3,47 @@
 #include <juce_gui_basics/juce_gui_basics.h>
 #include "ChordEngine.h"
 
-// Draws the idea as a mini piano roll: bars across, pitch up the side.
-// Chord names run along the top, chord notes are soft blocks, and the melody sits on top.
+// Draws the idea as three stacked lanes, so the parts never overlap:
+// chords on top (with chord names above), the melody in the middle, the bass at the bottom.
+// Hidden lanes give their space to the others. Dragging a lane drags that part out.
 class PianoRoll : public juce::Component
 {
 public:
+    enum Lane { chordsLane = 0, melodyLane = 1, bassLane = 2, numLanes = 3 };
+
     PianoRoll() = default;
 
     void setIdea (const Engine::Melody& newMelody, const Chords::Progression& newChords);
+    void setLaneVisible (int lane, bool visible);
+
+    std::function<void (int lane)> onDragLane;
+
     void paint (juce::Graphics&) override;
+    void resized() override { updateLayout(); }
+    void mouseMove (const juce::MouseEvent&) override;
+    void mouseDrag (const juce::MouseEvent&) override;
 
 private:
+    struct LaneArea
+    {
+        int lane = 0;
+        juce::Rectangle<int> bounds; // the whole lane, gutter included
+        int low = 0, high = 0;       // the pitch range it shows
+    };
+
+    void updateLayout();
+    bool laneHasNotes (int lane) const;
+    int laneAt (juce::Point<int> position) const;
+    void paintLane (juce::Graphics&, const LaneArea&) const;
+
     Engine::Melody melody;
     Chords::Progression chords;
+    std::vector<Engine::Note> bass;
+    bool visible[numLanes] { true, true, true };
+
+    std::vector<LaneArea> lanes;
+    juce::Rectangle<int> barNumberArea, chordStripArea;
+    int totalSteps = 64;
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (PianoRoll)
 };

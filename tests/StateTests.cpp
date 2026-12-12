@@ -157,6 +157,28 @@ TEST_CASE ("Chords survive saving and reopening", "[state][chords]")
     CHECK (reopened.getMelodyName() == original.getMelodyName());
 }
 
+TEST_CASE ("Hidden lanes stay hidden after reopening", "[state]")
+{
+    PluginProcessor original;
+    CHECK (original.isLaneVisible (0));
+    CHECK (original.isLaneVisible (1));
+    CHECK (original.isLaneVisible (2));
+
+    original.setLaneVisible (2, false); // hide the bass lane
+
+    juce::MemoryBlock saved;
+    original.getStateInformation (saved);
+
+    PluginProcessor reopened;
+    reopened.setStateInformation (saved.getData(), (int) saved.getSize());
+    CHECK (reopened.isLaneVisible (0));
+    CHECK (reopened.isLaneVisible (1));
+    CHECK (! reopened.isLaneVisible (2));
+
+    // ...and the toggles don't leak into the settings
+    CHECK (Params::barChoices[(int) get (reopened, Params::bars)] == "4");
+}
+
 TEST_CASE ("A new melody uses the chords' scale", "[chords][melody]")
 {
     // With "From mood", chords and melody could each pick a different scale.

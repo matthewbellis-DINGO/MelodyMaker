@@ -7,6 +7,7 @@ namespace
     const juce::Colour accent { 0xff4fb3e0 };
     const juce::Colour chordAccent { 0xffb48ce8 };
     const juce::Colour panel { 0xff272934 };
+    const juce::Colour bassAccent { 0xff6fcf97 };
 
     void styleButton (juce::TextButton& button, juce::Colour colour)
     {
@@ -72,6 +73,32 @@ PluginEditor::PluginEditor (PluginProcessor& p)
     hintLabel.setColour (juce::Label::textColourId, juce::Colour (0xffe8b34f));
     addChildComponent (hintLabel);
 
+    // Lane toggles: hide a lane and the others grow to fill the space
+    showLabel.setText ("Show", juce::dontSendNotification);
+    showLabel.setJustificationType (juce::Justification::centredRight);
+    showLabel.setColour (juce::Label::textColourId, juce::Colours::white.withAlpha (0.5f));
+    addAndMakeVisible (showLabel);
+
+    const juce::Colour laneColours[] = { chordAccent, accent, bassAccent };
+    for (int lane = 0; lane < 3; ++lane)
+    {
+        auto* toggle = laneToggle (lane);
+        toggle->setClickingTogglesState (true);
+        toggle->setColour (juce::TextButton::buttonColourId, panel);
+        toggle->setColour (juce::TextButton::buttonOnColourId, laneColours[lane].darker (0.4f));
+        toggle->setColour (juce::TextButton::textColourOffId, juce::Colours::white.withAlpha (0.4f));
+        toggle->setColour (juce::TextButton::textColourOnId, juce::Colours::white);
+        toggle->setTooltip ("Show or hide this lane");
+        toggle->onClick = [this, lane, toggle] {
+            processorRef.setLaneVisible (lane, toggle->getToggleState());
+            pianoRoll.setLaneVisible (lane, toggle->getToggleState());
+        };
+        addAndMakeVisible (*toggle);
+    }
+
+    pianoRoll.onDragLane = [this] (int lane) {
+        startDrag (lane == PianoRoll::chordsLane ? DragKind::chords : lane == PianoRoll::melodyLane ? DragKind::melody : DragKind::bass);
+    };
     addAndMakeVisible (pianoRoll);
 
     // Show whatever idea the plugin already has (from the saved project, say)
@@ -81,7 +108,7 @@ PluginEditor::PluginEditor (PluginProcessor& p)
 
     // Make sure that before the constructor has finished, you've set the
     // editor's size to whatever you need it to be.
-    setSize (880, 620);
+    setSize (880, 680);
 }
 
 PluginEditor::~PluginEditor()
@@ -118,8 +145,20 @@ void PluginEditor::setUpChoice (juce::ComboBox& box, const juce::String& paramID
     attachment = std::make_unique<ComboAttachment> (processorRef.apvts, paramID, box);
 }
 
+juce::TextButton* PluginEditor::laneToggle (int lane)
+{
+    return lane == 0 ? &showChords : lane == 1 ? &showMelody : &showBass;
+}
+
 void PluginEditor::changeListenerCallback (juce::ChangeBroadcaster*)
 {
+    // Lane toggles follow the plugin (they're saved with the project)
+    for (int lane = 0; lane < 3; ++lane)
+    {
+        laneToggle (lane)->setToggleState (processorRef.isLaneVisible (lane), juce::dontSendNotification);
+        pianoRoll.setLaneVisible (lane, processorRef.isLaneVisible (lane));
+    }
+
     shownMelody = processorRef.getMelody();
     shownChords = processorRef.getProgression();
     pianoRoll.setIdea (shownMelody, shownChords);
@@ -256,7 +295,7 @@ void PluginEditor::paint (juce::Graphics& g)
 
     g.setColour (juce::Colours::white.withAlpha (0.6f));
     g.setFont (juce::Font (juce::FontOptions (15.0f)));
-    g.drawText (juce::String ("v") + VERSION + " - stage 5: chord progressions", header, juce::Justification::centredLeft, false);
+    g.drawText (juce::String ("v") + VERSION + " - stage 6: lanes (chord editor next)", header, juce::Justification::centredLeft, false);
 }
 
 void PluginEditor::resized()
@@ -304,10 +343,17 @@ void PluginEditor::resized()
     drags.removeFromLeft (12);
     hintLabel.setBounds (drags);
 
-    // What the idea is
-    area.removeFromTop (4);
-    infoLabel.setBounds (area.removeFromTop (24));
+    // What the idea is, and the lane toggles
+    area.removeFromTop (6);
+    auto info = area.removeFromTop (26);
+    showBass.setBounds (info.removeFromRight (64));
+    info.removeFromRight (4);
+    showMelody.setBounds (info.removeFromRight (70));
+    info.removeFromRight (4);
+    showChords.setBounds (info.removeFromRight (70));
+    showLabel.setBounds (info.removeFromRight (50));
+    infoLabel.setBounds (info);
 
-    area.removeFromTop (4);
+    area.removeFromTop (6);
     pianoRoll.setBounds (area);
 }

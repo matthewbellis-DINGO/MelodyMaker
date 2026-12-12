@@ -56,6 +56,10 @@ public:
     static juce::String autoName (const Engine::Settings&, int scale, juce::int64 seed); // e.g. "Melody Maker A Phrygian 48213"
     static juce::String autoName (const Engine::Melody&);
 
+    // Which lanes (0 chords, 1 melody, 2 bass) the window shows. Saved with the project.
+    bool isLaneVisible (int lane) const { return lane >= 0 && lane < 3 && laneVisible[(size_t) lane]; }
+    void setLaneVisible (int lane, bool visible);
+
     // The project's tempo, as last reported by the DAW (120 until it says otherwise)
     double getHostBpm() const { return hostBpm.load(); }
 
@@ -72,6 +76,7 @@ private:
     juce::String melodyName;
     juce::CriticalSection melodyLock;
     std::atomic<double> hostBpm { 120.0 };
+    std::array<bool, 3> laneVisible { true, true, true };
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (PluginProcessor)
 };

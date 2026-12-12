@@ -5,8 +5,8 @@
 #include "DragButton.h"
 
 //==============================================================================
-// Stage 5: the settings, New chords / New melody, the idea's name,
-// three drag handles (chords, melody, bass) and the mini piano roll.
+// Stage 6: the settings, New chords / New melody, the idea's name,
+// three drag handles, lane toggles and the lanes (chords, melody, bass).
 class PluginEditor : public juce::AudioProcessorEditor,
                      private juce::ChangeListener,
                      private juce::Timer
@@ -31,6 +31,7 @@ private:
     void timerCallback() override;                                    // settings or Octave changed
     void updateInfo();
     void startDrag (DragKind kind); // writes a .mid file and drags it out
+    juce::TextButton* laneToggle (int lane);
 
     // This reference is provided as a quick way for your editor to
     // access the processor object that created it.
@@ -45,7 +46,8 @@ private:
     DragButton dragChords { "Drag chords", "Drag onto a track to drop the chords in as a MIDI clip" };
     DragButton dragMelody { "Drag melody", "Drag onto a track to drop the melody in as a MIDI clip" };
     DragButton dragBass { "Drag bass", "Drag onto a track to drop each chord's root in, low, as a bass clip" };
-    juce::Label infoLabel, hintLabel;
+    juce::Label infoLabel, hintLabel, showLabel;
+    juce::TextButton showChords { "Chords" }, showMelody { "Melody" }, showBass { "Bass" };
     PianoRoll pianoRoll;
     juce::TooltipWindow tooltipWindow { this, 600 };
 

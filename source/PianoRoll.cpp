@@ -3,17 +3,147 @@
 namespace
 {
     const juce::Colour panel { 0xff272934 };
-    const juce::Colour noteColour { 0xff4fb3e0 };
+    const juce::Colour laneBackground { 0xff2d303c };
+    const juce::Colour melodyColour { 0xff4fb3e0 };
     const juce::Colour chordColour { 0xffb48ce8 };
+    const juce::Colour bassColour { 0xff6fcf97 };
     const char* noteNames[] = { "C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B" };
-    constexpr int gutterWidth = 26;
+    const char* laneNames[] = { "Chords", "Melody", "Bass" };
+    constexpr int gutterWidth = 58;
+    constexpr int laneGap = 6;
+
+    juce::Colour laneColour (int lane)
+    {
+        return lane == PianoRoll::chordsLane ? chordColour : lane == PianoRoll::melodyLane ? melodyColour : bassColour;
+    }
 }
 
 void PianoRoll::setIdea (const Engine::Melody& newMelody, const Chords::Progression& newChords)
 {
     melody = newMelody;
     chords = newChords;
+    bass = Chords::bassNotes (chords);
+    updateLayout();
     repaint();
+}
+
+void PianoRoll::setLaneVisible (int lane, bool shouldShow)
+{
+    if (lane < 0 || lane >= numLanes || visible[lane] == shouldShow)
+        return;
+
+    visible[lane] = shouldShow;
+    updateLayout();
+    repaint();
+}
+
+bool PianoRoll::laneHasNotes (int lane) const
+{
+    switch (lane)
+    {
+        case chordsLane: return ! chords.isEmpty();
+        case melodyLane: return ! melody.isEmpty();
+        default: return ! bass.empty();
+    }
+}
+
+void PianoRoll::updateLayout()
+{
+    lanes.clear();
+
+    totalSteps = juce::jmax (melody.isEmpty() ? 0 : melody.totalSteps(), chords.isEmpty() ? 0 : chords.totalSteps());
+    if (totalSteps <= 0)
+        totalSteps = 4 * Engine::stepsPerBar;
+
+    auto area = getLocalBounds().reduced (10);
+    barNumberArea = area.removeFromTop (16).withTrimmedLeft (gutterWidth);
+    chordStripArea = area.removeFromTop (24).withTrimmedLeft (gutterWidth);
+    area.removeFromTop (6);
+
+    // Share the height between the visible lanes: the melody gets the most room
+    const float weights[numLanes] = { 3.0f, 4.0f, 2.0f };
+    float totalWeight = 0.0f;
+    int shown = 0;
+    for (int lane = 0; lane < numLanes; ++lane)
+        if (visible[lane])
+        {
+            totalWeight += weights[lane];
+            ++shown;
+        }
+
+    if (shown == 0)
+        return;
+
+    const int available = area.getHeight() - laneGap * (shown - 1);
+    int y = area.getY();
+
+    for (int lane = 0; lane < numLanes; ++lane)
+    {
+        if (! visible[lane])
+            continue;
+
+        LaneArea l;
+        l.lane = lane;
+        const int height = juce::roundToInt ((float) available * weights[lane] / totalWeight);
+        l.bounds = { area.getX(), y, area.getWidth(), height };
+        y += height + laneGap;
+
+        // Each lane shows just the pitches its part uses, with a little room around them
+        if (lane == chordsLane)
+        {
+            l.low = 127;
+            l.high = 0;
+            for (const auto& chord : chords.chords)
+                for (int pitch : chord.voicing)
+                {
+                    l.low = juce::jmin (l.low, pitch);
+                    l.high = juce::jmax (l.high, pitch);
+                }
+            if (chords.isEmpty())
+            {
+                l.low = 48;
+                l.high = 72;
+            }
+            l.low -= 1;
+            l.high += 1;
+        }
+        else if (lane == melodyLane)
+        {
+            l.low = melody.isEmpty() ? 55 : melody.lowestPitch;
+            l.high = melody.isEmpty() ? 79 : melody.highestPitch;
+        }
+        else
+        {
+            l.low = 36;
+            l.high = 47;
+        }
+
+        lanes.push_back (l);
+    }
+}
+
+int PianoRoll::laneAt (juce::Point<int> position) const
+{
+    for (const auto& l : lanes)
+        if (l.bounds.contains (position))
+            return l.lane;
+    return -1;
+}
+
+void PianoRoll::mouseMove (const juce::MouseEvent& e)
+{
+    const int lane = laneAt (e.getPosition());
+    setMouseCursor (lane >= 0 && laneHasNotes (lane) ? juce::MouseCursor::DraggingHandCursor : juce::MouseCursor::NormalCursor);
+}
+
+void PianoRoll::mouseDrag (const juce::MouseEvent& e)
+{
+    if (e.getDistanceFromDragStart() <= 6 || onDragLane == nullptr)
+        return;
+
+    const int lane = laneAt (e.getMouseDownPosition());
+    if (lane >= 0 && laneHasNotes (lane))
+        onDragLane (lane);
 }
 
 void PianoRoll::paint (juce::Graphics& g)
@@ -21,90 +151,23 @@ void PianoRoll::paint (juce::Graphics& g)
     g.setColour (panel);
     g.fillRoundedRectangle (getLocalBounds().toFloat(), 8.0f);
 
-    if (melody.isEmpty() && chords.isEmpty())
-    {
-        g.setColour (juce::Colours::white.withAlpha (0.35f));
-        g.setFont (juce::Font (juce::FontOptions (15.0f)));
-        g.drawText ("Press New chords or New melody", getLocalBounds(), juce::Justification::centred, false);
-        return;
-    }
+    const float stepWidth = (float) chordStripArea.getWidth() / (float) totalSteps;
+    auto stepX = [&] (int step) { return (float) chordStripArea.getX() + (float) step * stepWidth; };
 
-    // The pitch range covers both the chords and the melody
-    int low = 127, high = 0;
-    if (! melody.isEmpty())
-    {
-        low = melody.lowestPitch;
-        high = melody.highestPitch;
-    }
-    for (const auto& chord : chords.chords)
-        for (int pitch : chord.voicing)
-        {
-            low = juce::jmin (low, pitch);
-            high = juce::jmax (high, pitch);
-        }
-
-    const int totalSteps = juce::jmax (melody.isEmpty() ? 0 : melody.totalSteps(), chords.isEmpty() ? 0 : chords.totalSteps());
-    const int key = chords.isEmpty() ? melody.settings.key : chords.settings.key;
-    const int scale = chords.isEmpty() ? melody.scale : chords.scale;
-
-    auto area = getLocalBounds().reduced (10);
-    auto barNumbers = area.removeFromTop (16).withTrimmedLeft (gutterWidth);
-    auto chordStrip = area.removeFromTop (24).withTrimmedLeft (gutterWidth);
-    area.removeFromTop (4);
-    area.removeFromLeft (gutterWidth);
-
-    const int rows = high - low + 1;
-    const float rowHeight = (float) area.getHeight() / (float) rows;
-    const float stepWidth = (float) area.getWidth() / (float) totalSteps;
-    auto rowTop = [&] (int pitch) { return (float) area.getBottom() - (float) (pitch - low + 1) * rowHeight; };
-    auto stepX = [&] (int step) { return (float) area.getX() + (float) step * stepWidth; };
-
-    // Rows: in-scale notes lightly shaded, roots more, with their name in the gutter
+    // Bar numbers
     g.setFont (juce::Font (juce::FontOptions (11.0f)));
-    for (int pitch = low; pitch <= high; ++pitch)
-    {
-        const bool isRoot = ((pitch - key) % 12 + 12) % 12 == 0;
-        if (! isRoot && ! Engine::isInScale (pitch, key, scale))
-            continue;
+    g.setColour (juce::Colours::white.withAlpha (0.45f));
+    for (int bar = 0; bar * Engine::stepsPerBar < totalSteps; ++bar)
+        g.drawText (juce::String (bar + 1),
+            juce::Rectangle<float> (stepX (bar * Engine::stepsPerBar) + 3.0f, (float) barNumberArea.getY(), 30.0f, (float) barNumberArea.getHeight()),
+            juce::Justification::centredLeft,
+            false);
 
-        juce::Rectangle<float> row ((float) area.getX(), rowTop (pitch), (float) area.getWidth(), rowHeight);
-        g.setColour (juce::Colours::white.withAlpha (isRoot ? 0.09f : 0.035f));
-        g.fillRect (row.reduced (0.0f, 0.5f));
-
-        if (isRoot && rowHeight >= 6.0f)
-        {
-            g.setColour (juce::Colours::white.withAlpha (0.55f));
-            g.drawText (noteNames[(pitch % 12 + 12) % 12],
-                juce::Rectangle<float> ((float) getLocalBounds().getX() + 10.0f, row.getCentreY() - 7.0f, (float) gutterWidth - 4.0f, 14.0f),
-                juce::Justification::centredLeft,
-                false);
-        }
-    }
-
-    // Beat lines, with stronger bar lines and bar numbers along the top
-    for (int step = 0; step <= totalSteps; step += 4)
-    {
-        const bool isBar = step % Engine::stepsPerBar == 0;
-        const float x = stepX (step);
-
-        g.setColour (juce::Colours::white.withAlpha (isBar ? 0.22f : 0.06f));
-        g.drawVerticalLine (juce::roundToInt (x), (float) area.getY(), (float) area.getBottom());
-
-        if (isBar && step < totalSteps)
-        {
-            g.setColour (juce::Colours::white.withAlpha (0.45f));
-            g.drawText (juce::String (step / Engine::stepsPerBar + 1),
-                juce::Rectangle<float> (x + 3.0f, (float) barNumbers.getY(), 30.0f, (float) barNumbers.getHeight()),
-                juce::Justification::centredLeft,
-                false);
-        }
-    }
-
-    // The chord strip: each chord's name in a box over its bars
+    // Chord names along the top
     g.setFont (juce::Font (juce::FontOptions (13.0f, juce::Font::bold)));
     for (const auto& chord : chords.chords)
     {
-        juce::Rectangle<float> box (stepX (chord.start), (float) chordStrip.getY(), (float) chord.length * stepWidth, (float) chordStrip.getHeight());
+        juce::Rectangle<float> box (stepX (chord.start), (float) chordStripArea.getY(), (float) chord.length * stepWidth, (float) chordStripArea.getHeight());
         box = box.reduced (1.5f, 1.0f);
         g.setColour (chordColour.withAlpha (0.22f));
         g.fillRoundedRectangle (box, 4.0f);
@@ -112,20 +175,102 @@ void PianoRoll::paint (juce::Graphics& g)
         g.drawFittedText (Chords::name (chord), box.toNearestInt().reduced (4, 0), juce::Justification::centred, 1, 0.7f);
     }
 
-    // Chord notes: soft blocks behind the melody
-    for (const auto& chord : chords.chords)
-        for (int pitch : chord.voicing)
-        {
-            juce::Rectangle<float> r (stepX (chord.start), rowTop (pitch), (float) chord.length * stepWidth, rowHeight);
-            g.setColour (chordColour.withAlpha (0.30f));
-            g.fillRoundedRectangle (r.reduced (1.0f, 0.5f), 2.0f);
-        }
-
-    // The melody, a little brighter when louder
-    for (const auto& note : melody.notes)
+    if (lanes.empty())
     {
-        juce::Rectangle<float> r (stepX (note.start), rowTop (note.pitch), (float) note.length * stepWidth, rowHeight);
-        g.setColour (noteColour.withAlpha (0.55f + 0.45f * (float) note.velocity / 127.0f));
+        g.setColour (juce::Colours::white.withAlpha (0.35f));
+        g.setFont (juce::Font (juce::FontOptions (15.0f)));
+        g.drawText ("All lanes are hidden: switch one back on above", getLocalBounds(), juce::Justification::centred, false);
+        return;
+    }
+
+    for (const auto& l : lanes)
+        paintLane (g, l);
+}
+
+void PianoRoll::paintLane (juce::Graphics& g, const LaneArea& l) const
+{
+    const auto colour = laneColour (l.lane);
+    auto grid = l.bounds.withTrimmedLeft (gutterWidth);
+    const float stepWidth = (float) grid.getWidth() / (float) totalSteps;
+    const int rows = l.high - l.low + 1;
+    const float rowHeight = (float) grid.getHeight() / (float) rows;
+    auto rowTop = [&] (int pitch) { return (float) grid.getBottom() - (float) (pitch - l.low + 1) * rowHeight; };
+    auto stepX = [&] (int step) { return (float) grid.getX() + (float) step * stepWidth; };
+
+    g.setColour (laneBackground);
+    g.fillRoundedRectangle (l.bounds.toFloat(), 6.0f);
+
+    // Lane name, in its colour
+    g.setColour (colour);
+    g.setFont (juce::Font (juce::FontOptions (12.0f, juce::Font::bold)));
+    g.drawText (laneNames[l.lane], l.bounds.withWidth (gutterWidth).reduced (8, 4).removeFromTop (16), juce::Justification::topLeft, false);
+
+    // Rows: in-scale notes shaded, roots more, with root names in the gutter
+    const int key = chords.isEmpty() ? melody.settings.key : chords.settings.key;
+    const int scale = chords.isEmpty() ? melody.scale : chords.scale;
+    const bool hasIdea = ! chords.isEmpty() || ! melody.isEmpty();
+
+    g.setFont (juce::Font (juce::FontOptions (10.0f)));
+    for (int pitch = l.low; pitch <= l.high && hasIdea; ++pitch)
+    {
+        const bool isRoot = ((pitch - key) % 12 + 12) % 12 == 0;
+        if (! isRoot && ! Engine::isInScale (pitch, key, scale))
+            continue;
+
+        juce::Rectangle<float> row ((float) grid.getX(), rowTop (pitch), (float) grid.getWidth(), rowHeight);
+        g.setColour (juce::Colours::white.withAlpha (isRoot ? 0.08f : 0.03f));
+        g.fillRect (row.reduced (0.0f, 0.5f));
+
+        if (isRoot && rowHeight >= 7.0f && row.getCentreY() > (float) l.bounds.getY() + 22.0f)
+        {
+            g.setColour (juce::Colours::white.withAlpha (0.5f));
+            g.drawText (noteNames[(pitch % 12 + 12) % 12],
+                juce::Rectangle<float> ((float) l.bounds.getX() + 8.0f, row.getCentreY() - 6.0f, (float) gutterWidth - 12.0f, 12.0f),
+                juce::Justification::centredRight,
+                false);
+        }
+    }
+
+    // Beat and bar lines
+    for (int step = 0; step <= totalSteps; step += 4)
+    {
+        const bool isBar = step % Engine::stepsPerBar == 0;
+        g.setColour (juce::Colours::white.withAlpha (isBar ? 0.20f : 0.05f));
+        g.drawVerticalLine (juce::roundToInt (stepX (step)), (float) grid.getY(), (float) grid.getBottom());
+    }
+
+    // The notes
+    auto drawNote = [&] (int start, int length, int pitch, float alpha) {
+        if (pitch < l.low || pitch > l.high)
+            return;
+        juce::Rectangle<float> r (stepX (start), rowTop (pitch), (float) length * stepWidth, rowHeight);
+        g.setColour (colour.withAlpha (alpha));
         g.fillRoundedRectangle (r.reduced (1.0f, 0.5f), 2.5f);
+    };
+
+    if (l.lane == chordsLane)
+    {
+        for (const auto& chord : chords.chords)
+            for (int pitch : chord.voicing)
+                drawNote (chord.start, chord.length, pitch, 0.75f);
+    }
+    else if (l.lane == melodyLane)
+    {
+        for (const auto& note : melody.notes)
+            drawNote (note.start, note.length, note.pitch, 0.55f + 0.45f * (float) note.velocity / 127.0f);
+    }
+    else
+    {
+        for (const auto& note : bass)
+            drawNote (note.start, note.length, note.pitch, 0.8f);
+    }
+
+    // An empty lane says how to fill it
+    if (! laneHasNotes (l.lane))
+    {
+        const char* message = l.lane == chordsLane ? "Press New chords" : l.lane == melodyLane ? "Press New melody" : "The bass comes from the chords";
+        g.setColour (juce::Colours::white.withAlpha (0.3f));
+        g.setFont (juce::Font (juce::FontOptions (13.0f)));
+        g.drawText (message, grid, juce::Justification::centred, false);
     }
 }

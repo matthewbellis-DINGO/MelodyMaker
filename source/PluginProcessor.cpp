@@ -185,6 +185,9 @@ void PluginProcessor::getStateInformation (juce::MemoryBlock& destData)
             state.appendChild (chordsToTree (progression), nullptr);
 
         state.setProperty ("ideaName", melodyName, nullptr);
+        state.setProperty ("showChords", laneVisible[0], nullptr);
+        state.setProperty ("showMelody", laneVisible[1], nullptr);
+        state.setProperty ("showBass", laneVisible[2], nullptr);
     }
 
     if (auto xml = state.createXml())
@@ -213,12 +216,15 @@ void PluginProcessor::setStateInformation (const void* data, int sizeInBytes)
             melodyName = autoName (melody);
     }
 
+    laneVisible = { (bool) state.getProperty ("showChords", true), (bool) state.getProperty ("showMelody", true), (bool) state.getProperty ("showBass", true) };
+
     // The idea lives outside the parameters, so take it out before handing the rest back
     if (savedMelody.isValid())
         state.removeChild (savedMelody, nullptr);
     if (savedChords.isValid())
         state.removeChild (savedChords, nullptr);
-    state.removeProperty ("ideaName", nullptr);
+    for (auto property : { "ideaName", "showChords", "showMelody", "showBass" })
+        state.removeProperty (property, nullptr);
 
     apvts.replaceState (state);
     ideaChanged.sendChangeMessage();
@@ -286,6 +292,12 @@ Engine::Melody PluginProcessor::getMelody() const
 {
     const juce::ScopedLock lock (melodyLock);
     return melody;
+}
+
+void PluginProcessor::setLaneVisible (int lane, bool visible)
+{
+    if (lane >= 0 && lane < 3)
+        laneVisible[(size_t) lane] = visible;
 }
 
 juce::String PluginProcessor::getMelodyName() const
