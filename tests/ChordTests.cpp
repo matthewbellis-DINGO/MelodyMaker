@@ -587,3 +587,134 @@ TEST_CASE ("Adding chords makes the progression longer, in whole bars", "[chords
     CHECK (p.chords.back().start == 4 * Engine::stepsPerBar);
     CHECK (p.totalSteps() == 5 * Engine::stepsPerBar); // 4 bars and 2 beats -> 5 bars
 }
+
+//==============================================================================
+// The Swap menu
+
+namespace
+{
+    std::set<juce::String> swapNames (const std::vector<Chords::SwapOption>& options, bool twists)
+    {
+        std::set<juce::String> names;
+        for (const auto& o : options)
+            if (o.twist == twists)
+                names.insert (Chords::name (o.chord));
+        return names;
+    }
+}
+
+TEST_CASE ("Swap menu: safe swaps share two notes and stay in key", "[chords][swap]")
+{
+    using Q = Chords::Quality;
+
+    // C major: the I chord swaps for vi or iii, IV for ii or vi
+    CHECK ((swapNames (Chords::swapOptions (makeChord (0, Q::major), 0, 1), false) == std::set<juce::String> { "Am", "Em" }));
+    CHECK ((swapNames (Chords::swapOptions (makeChord (5, Q::major), 0, 1), false) == std::set<juce::String> { "Dm", "Am" }));
+
+    // A natural minor: i swaps for bIII (C) or bVI (F)
+    CHECK ((swapNames (Chords::swapOptions (makeChord (9, Q::minor), 9, 5), false) == std::set<juce::String> { "C", "F" }));
+
+    // An out-of-key chord swaps back into the key: Bb in C major -> Dm
+    CHECK ((swapNames (Chords::swapOptions (makeChord (10, Q::major), 0, 1), false) == std::set<juce::String> { "Dm" }));
+}
+
+TEST_CASE ("Swap menu: twists are borrowed, least surprising first", "[chords][swap]")
+{
+    using Q = Chords::Quality;
+
+    // C major, the I chord: all eight common borrowed chords
+    const auto options = Chords::swapOptions (makeChord (0, Q::major), 0, 1);
+    CHECK ((swapNames (options, true) == std::set<juce::String> { "A#", "Fm", "G#", "A", "E", "D", "D#", "Cm" }));
+
+    int lastSurprise = 0;
+    for (const auto& o : options)
+        if (o.twist)
+        {
+            CHECK (o.surprise >= lastSurprise);
+            lastSurprise = o.surprise;
+        }
+
+    const auto& first = *std::find_if (options.begin(), options.end(), [] (const auto& o) { return o.twist; });
+    CHECK (Chords::name (first.chord) == "A#");
+    CHECK (first.numeral == utf8 ("\xe2\x99\xad" "VII"));
+    CHECK (first.feel == "Rock swagger");
+    CHECK (first.surprise == 1);
+
+    // A minor, the v chord: the major V pulls home, and does the same job
+    const auto minor = Chords::swapOptions (makeChord (4, Q::minor), 9, 5);
+    const auto& pull = *std::find_if (minor.begin(), minor.end(), [] (const auto& o) { return o.twist; });
+    CHECK (Chords::name (pull.chord) == "E");
+    CHECK (pull.feel == "Strong pull home");
+    CHECK (pull.sameJob);
+
+    // C Mixolydian already has Bb, so it isn't a twist there
+    CHECK (swapNames (Chords::swapOptions (makeChord (0, Q::major), 0, 4), true).count ("A#") == 0);
+
+    CHECK (Chords::surpriseDots (2) == utf8 ("\xe2\x97\x8f\xe2\x97\x8f\xe2\x97\x8b"));
+}
+
+TEST_CASE ("Swap menu: colour carries over only where it fits", "[chords][swap]")
+{
+    using Q = Chords::Quality;
+    using S = Chords::Seventh;
+    using U = Chords::Upper;
+
+    // C major, Fmaj7: ii and vi keep a 7th, the minor iv gets its own (Fm7),
+    // and bVII takes the flat 7th from the minor scale it's borrowed from
+    const auto options = Chords::swapOptions (makeChord (5, Q::major, S::major7), 0, 1);
+    const auto names = [&] (bool twists) { return swapNames (options, twists); };
+    CHECK ((names (false) == std::set<juce::String> { "Dm7", "Am7" }));
+    CHECK (names (true).count ("Fm7") == 1);
+    CHECK (names (true).count ("A#7") == 1);
+
+    // Plain triads stay plain
+    for (const auto& o : Chords::swapOptions (makeChord (0, Q::major), 0, 1))
+    {
+        CHECK (o.chord.seventh == S::none);
+        CHECK (o.chord.upper == U::none);
+    }
+
+    // Length, lowest note, octave and spread stay with the slot
+    auto chord = makeChord (7, Q::major, S::minor7, U::ninth);
+    chord.length = 32;
+    chord.inversion = 1;
+    chord.octave = -1;
+    chord.spread = true;
+    for (const auto& o : Chords::swapOptions (chord, 0, 1))
+    {
+        CHECK (o.chord.length == 32);
+        CHECK (o.chord.inversion == 1);
+        CHECK (o.chord.octave == -1);
+        CHECK (o.chord.spread);
+    }
+}
+
+TEST_CASE ("Swap menu works in every key and scale", "[chords][swap]")
+{
+    int failures = 0;
+    for (int scale = 1; scale < Engine::numScaleChoices; ++scale)
+        for (int key = 0; key < 12; ++key)
+            for (const auto& home : Chords::diatonicChords (key, scale))
+                for (auto seventh : { Chords::Seventh::none, Chords::Seventh::minor7, Chords::Seventh::major7 })
+                {
+                    const auto chord = makeChord (home.root, home.quality, seventh, Chords::Upper::ninth);
+                    const auto options = Chords::swapOptions (chord, key, scale);
+                    const auto& parent = Chords::parentScale (scale);
+
+                    for (const auto& o : options)
+                    {
+                        bool ok = o.surprise >= 1 && o.surprise <= 3 && o.numeral.isNotEmpty() && o.feel.isNotEmpty();
+                        ok = ok && ! (o.chord.root == chord.root && o.chord.quality == chord.quality);
+                        ok = ok && o.twist == Chords::isBorrowed (o.chord, key, scale);
+
+                        // Safe swaps: every note, colour included, is in the key
+                        if (! o.twist)
+                            for (int interval : Chords::intervals (o.chord))
+                                ok = ok && std::find (parent.begin(), parent.end(), ((o.chord.root - key + interval) % 12 + 12) % 12) != parent.end();
+
+                        if (! ok)
+                            ++failures;
+                    }
+                }
+    CHECK (failures == 0);
+}

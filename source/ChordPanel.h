@@ -24,6 +24,7 @@ private:
     void setUpBox (juce::ComboBox& box, juce::Label& label, const juce::String& labelText);
     void readControls();   // controls -> chord, then onChange
     void showChord();      // chord -> controls
+    void showSwapMenu();   // safe swaps and twists for this chord
 
     Chords::Chord chord;
     int index = 0, count = 0, key = 0, scale = 1;
@@ -34,6 +35,7 @@ private:
     juce::ComboBox inKeyBox, rootBox, typeBox, seventhBox, extensionBox, lengthBox, voicingBox, octaveBox;
     juce::ToggleButton spreadToggle { "Spread" };
     juce::TextButton addButton { "Add after" }, duplicateButton { "Duplicate" }, deleteButton { "Delete" }, closeButton { "Done" };
+    juce::TextButton swapButton;
     juce::Rectangle<int> titleArea;
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (ChordPanel)

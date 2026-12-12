@@ -81,6 +81,25 @@ namespace Chords
     // Borrowed: the chord's root, 3rd or 5th is outside the scale (bVII or iv in a major key)
     bool isBorrowed (const Chord&, int key, int scale);
 
+    // The Swap menu: chords that could take this chord's place.
+    // Safe swaps are the key's own chords that share two notes with it, so they do the
+    // same job. Twists are the borrowed chords songs use most, from the scales that
+    // share the key note (modal interchange), each with how much it surprises.
+    // Each option keeps the chord's length and voicing, and its 7th and 9th when those
+    // notes fit the scale the new chord comes from.
+    struct SwapOption
+    {
+        Chord chord;
+        juce::String numeral, feel; // e.g. "bVII" and "Rock swagger"
+        int surprise = 1;           // 1 = barely noticed, 2 = fresh, 3 = a real twist
+        bool twist = false;         // borrowed from outside the key
+        bool sameJob = false;       // shares two notes with the chord it replaces
+    };
+    std::vector<SwapOption> swapOptions (const Chord&, int key, int scale);
+
+    // "●○○" to "●●●", for the Swap menu
+    juce::String surpriseDots (int surprise);
+
     // Chooses the notes for a chord so each note moves as little as possible from
     // the previous chord, like a keys player would. Empty previous = the first chord.
     // Honours the chord's inversion; spread and octave are applied separately (see revoice).

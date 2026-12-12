@@ -1063,4 +1063,179 @@ namespace Chords
             notes.push_back ({ chord.start, chord.length, bassNote (chord), 100 });
         return notes;
     }
+    //==============================================================================
+    // The Swap menu
+    namespace
+    {
+        int sharedNotes (const Chord& a, const Chord& b)
+        {
+            int shared = 0;
+            for (int x : triad (a.quality))
+                for (int y : triad (b.quality))
+                    if (pitchClass (a.root + x) == pitchClass (b.root + y))
+                        ++shared;
+            return shared;
+        }
+
+        bool holdsTriad (const std::vector<int>& scale, int semitonesAboveKey, Quality quality)
+        {
+            for (int tone : triad (quality))
+                if (! inScale (scale, semitonesAboveKey + tone))
+                    return false;
+            return true;
+        }
+
+        // The swapped-in chord keeps the old one's colour where it fits: its 7th and its
+        // 9th, 11th or 13th, only from the scale the new chord comes from. That's the key's
+        // own scale, or for a borrowed chord the first parallel scale that holds it.
+        void carryColour (Chord& to, const Chord& from, int key, int parent)
+        {
+            to.seventh = Seventh::none;
+            to.upper = Upper::none;
+            if (from.seventh == Seventh::none && from.upper == Upper::none)
+                return;
+
+            const int offset = pitchClass (to.root - key);
+            const std::vector<int>* source = nullptr;
+            for (int s : { parent, 1, 5, 8, 4, 7, 3, 9 }) // own, major, minor, Dorian, Mixolydian, harmonic minor, Lydian, Phrygian
+                if (holdsTriad (Engine::scaleIntervals (s), offset, to.quality))
+                {
+                    source = &Engine::scaleIntervals (s);
+                    break;
+                }
+            if (source == nullptr)
+                return;
+
+            const auto has = [&] (int semitonesAboveRoot) { return inScale (*source, offset + semitonesAboveRoot); };
+
+            if (from.seventh != Seventh::none)
+            {
+                switch (to.quality)
+                {
+                    case Quality::major:
+                    case Quality::sus2:
+                    case Quality::sus4: to.seventh = has (11) ? Seventh::major7 : has (10) ? Seventh::minor7 : Seventh::none; break;
+                    case Quality::minor:
+                    case Quality::diminished: to.seventh = has (10) ? Seventh::minor7 : Seventh::none; break;
+                    case Quality::augmented: break;
+                }
+            }
+
+            if (from.upper != Upper::none && has (2))
+            {
+                if (from.upper == Upper::ninth || (from.upper == Upper::eleventh && has (5)) || (from.upper == Upper::thirteenth && has (9)))
+                    to.upper = from.upper;
+                else
+                    to.upper = Upper::ninth;
+            }
+        }
+
+        // The borrowed chords songs use most (de Clercq and Temperley, Hooktheory), by
+        // how they sound and how much they surprise. Offsets are above the key note.
+        struct Twist
+        {
+            int offset;
+            Quality quality;
+            const char* feel;
+            int surprise;
+        };
+
+        const std::vector<Twist>& twistsFor (bool minorKey)
+        {
+            using Q = Quality;
+            static const std::vector<Twist> major {
+                { 10, Q::major, "Rock swagger", 1 },     // bVII
+                { 5, Q::minor, "Sad, tender", 2 },       // iv
+                { 8, Q::major, "Big, cinematic", 2 },    // bVI
+                { 9, Q::major, "Lifting, euphoric", 2 }, // VI
+                { 4, Q::major, "Yearning", 2 },          // III
+                { 2, Q::major, "Bright, floating", 2 },  // II
+                { 3, Q::major, "Bold, unexpected", 3 },  // bIII
+                { 0, Q::minor, "Sudden shadow", 3 },     // i
+            };
+            static const std::vector<Twist> minor {
+                { 7, Q::major, "Strong pull home", 1 }, // V
+                { 5, Q::major, "Hopeful", 2 },          // IV
+                { 1, Q::major, "Dark, tense", 3 },      // bII
+                { 0, Q::major, "Ends bright", 3 },      // I
+            };
+            return minorKey ? minor : major;
+        }
+    }
+
+    juce::String surpriseDots (int surprise)
+    {
+        const auto on = juce::String::fromUTF8 ("\xe2\x97\x8f"), off = juce::String::fromUTF8 ("\xe2\x97\x8b");
+        juce::String dots;
+        for (int i = 1; i <= 3; ++i)
+            dots << (i <= juce::jlimit (1, 3, surprise) ? on : off);
+        return dots;
+    }
+
+    std::vector<SwapOption> swapOptions (const Chord& chord, int key, int scale)
+    {
+        const int parent = parentIndex (scale);
+        const auto& parentNotes = Engine::scaleIntervals (parent);
+        const bool minorKey = degreeOffset (parentNotes, 2) == 3;
+
+        const auto make = [&] (int root, Quality quality) {
+            Chord c = chord; // length, inversion, octave and spread stay
+            c.root = pitchClass (root);
+            c.quality = quality;
+            c.voicing.clear();
+            carryColour (c, chord, key, parent);
+            return c;
+        };
+        const auto isSame = [&] (const Chord& c) { return c.root == pitchClass (chord.root) && c.quality == chord.quality; };
+
+        std::vector<SwapOption> result;
+
+        // Safe swaps: the key's own chords that share two notes with this one
+        for (const auto& option : diatonicChords (key, scale))
+        {
+            if (option.quality == Quality::diminished || option.quality == Quality::augmented)
+                continue;
+
+            SwapOption swap;
+            swap.chord = make (option.root, option.quality);
+            if (isSame (swap.chord) || sharedNotes (swap.chord, chord) < 2)
+                continue;
+
+            swap.numeral = numeral (swap.chord, key);
+            swap.sameJob = true;
+            if (pitchClass (option.root - key) == 0)
+                swap.feel = "Settles home";
+            else if (option.quality == Quality::minor && chord.quality != Quality::minor)
+                swap.feel = "Same job, softer";
+            else if (option.quality == Quality::major && chord.quality != Quality::major)
+                swap.feel = "Same job, brighter";
+            else
+                swap.feel = "Same job, new colour";
+            result.push_back (swap);
+        }
+
+        // Twists: borrowed chords, the least surprising first, then those that do the
+        // same job as the chord they replace
+        std::vector<SwapOption> twists;
+        for (const auto& t : twistsFor (minorKey))
+        {
+            SwapOption swap;
+            swap.chord = make (key + t.offset, t.quality);
+            if (isSame (swap.chord) || ! isBorrowed (swap.chord, key, scale))
+                continue;
+
+            swap.numeral = numeral (swap.chord, key);
+            swap.feel = t.feel;
+            swap.twist = true;
+            swap.sameJob = sharedNotes (swap.chord, chord) >= 2;
+            swap.surprise = t.surprise;
+            twists.push_back (swap);
+        }
+        std::stable_sort (twists.begin(), twists.end(), [] (const SwapOption& a, const SwapOption& b) {
+            return a.surprise != b.surprise ? a.surprise < b.surprise : (a.sameJob && ! b.sameJob);
+        });
+
+        result.insert (result.end(), twists.begin(), twists.end());
+        return result;
+    }
 }

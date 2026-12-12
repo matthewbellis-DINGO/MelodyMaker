@@ -7,6 +7,7 @@ namespace
     const juce::Colour melodyColour { 0xff4fb3e0 };
     const juce::Colour chordColour { 0xffb48ce8 };
     const juce::Colour bassColour { 0xff6fcf97 };
+    const juce::Colour twistColour { 0xffffc857 }; // borrowed chords: a small star in the strip
     const char* noteNames[] = { "C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B" };
     const char* laneNames[] = { "Chords", "Melody", "Bass" };
     constexpr int gutterWidth = 58;
@@ -151,7 +152,17 @@ int PianoRoll::chordAt (juce::Point<int> position) const
 
 juce::String PianoRoll::getTooltip()
 {
-    if (chords.isEmpty() || chords.edited || chords.feel.isEmpty() || ! titleArea.contains (getMouseXYRelative()))
+    const auto mouse = getMouseXYRelative();
+
+    if (chordStripArea.contains (mouse))
+    {
+        const int index = chordAt (mouse);
+        if (index >= 0 && Chords::isBorrowed (chords.chords[(size_t) index], chords.settings.key, chords.scale))
+            return "Twist: " + Chords::name (chords.chords[(size_t) index]) + " is borrowed from outside the key";
+        return {};
+    }
+
+    if (chords.isEmpty() || chords.edited || chords.feel.isEmpty() || ! titleArea.contains (mouse))
         return {};
     return chords.patternName + ": " + chords.feel.toLowerCase();
 }
@@ -241,6 +252,15 @@ void PianoRoll::paint (juce::Graphics& g)
         g.setColour (juce::Colours::white.withAlpha (0.9f));
         g.setFont (juce::Font (juce::FontOptions (13.0f, juce::Font::bold)));
         g.drawFittedText (Chords::name (chord), text, juce::Justification::centred, 1, 0.7f);
+
+        // A twist: a chord borrowed from outside the key
+        if (box.getWidth() >= 18.0f && Chords::isBorrowed (chord, chords.settings.key, chords.scale))
+        {
+            juce::Path star;
+            star.addStar ({ box.getRight() - 6.5f, box.getY() + 6.5f }, 5, 2.0f, 4.5f);
+            g.setColour (twistColour);
+            g.fillPath (star);
+        }
     }
 
     if (lanes.empty())

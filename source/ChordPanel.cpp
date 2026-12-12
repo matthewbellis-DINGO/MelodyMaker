@@ -4,6 +4,7 @@ namespace
 {
     const juce::Colour chordColour { 0xffb48ce8 };
     const juce::Colour panelColour { 0xff272934 };
+    const juce::Colour twistColour { 0xffffc857 }; // borrowed chords, here and in the chord strip
     const char* noteNames[] = { "C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B" };
     const char* typeNames[] = { "Major", "Minor", "Diminished", "Augmented", "Sus2", "Sus4" };
     const int lengthSteps[] = { 4, 8, 12, 16, 32, 64 };
@@ -63,6 +64,12 @@ ChordPanel::ChordPanel()
         addAndMakeVisible (*button);
     }
     closeButton.setColour (juce::TextButton::buttonColourId, chordColour.darker (0.4f));
+
+    swapButton.setButtonText (juce::String::fromUTF8 ("Swap\xe2\x80\xa6"));
+    swapButton.setColour (juce::TextButton::buttonColourId, chordColour.darker (0.55f));
+    swapButton.setTooltip ("Swap this chord: safe swaps that do the same job, or twists borrowed from outside the key");
+    swapButton.onClick = [this] { showSwapMenu(); };
+    addAndMakeVisible (swapButton);
 
     addButton.setTooltip ("Add the key's home chord after this one");
     duplicateButton.setTooltip ("Copy this chord, right after it");
@@ -163,6 +170,55 @@ void ChordPanel::readControls()
         onChange (chord);
 }
 
+void ChordPanel::showSwapMenu()
+{
+    const auto options = Chords::swapOptions (chord, key, scale);
+    const auto dot = juce::String::fromUTF8 ("\xc2\xb7");
+
+    juce::PopupMenu menu;
+    menu.addSectionHeader ("Safe swaps: same job, in key");
+    bool anySafe = false, twistsStarted = false;
+
+    for (size_t i = 0; i < options.size(); ++i)
+    {
+        const auto& option = options[i];
+        if (option.twist && ! twistsStarted)
+        {
+            if (! anySafe)
+                menu.addItem (juce::PopupMenu::Item ("None for this chord").setEnabled (false));
+            menu.addSeparator();
+            menu.addSectionHeader ("Twists: borrowed from outside the key");
+            twistsStarted = true;
+        }
+        anySafe = anySafe || ! option.twist;
+
+        auto text = option.numeral + "   " + Chords::name (option.chord) + "   " + dot + "   " + option.feel;
+        if (option.twist && option.sameJob)
+            text << ", same job";
+        text << "   " << Chords::surpriseDots (option.surprise);
+        menu.addItem ((int) i + 1, text);
+    }
+
+    if (! anySafe && ! twistsStarted)
+        menu.addItem (juce::PopupMenu::Item ("None for this chord").setEnabled (false));
+
+    menu.addSeparator();
+    menu.addItem (juce::PopupMenu::Item (juce::String::fromUTF8 ("\xe2\x97\x8f\xe2\x97\x8b\xe2\x97\x8b") + " barely noticed  to  "
+                                         + juce::String::fromUTF8 ("\xe2\x97\x8f\xe2\x97\x8f\xe2\x97\x8f") + " a real twist")
+                      .setEnabled (false));
+
+    juce::Component::SafePointer<ChordPanel> safe (this);
+    menu.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (&swapButton), [safe, options] (int result) {
+        if (safe == nullptr || ! juce::isPositiveAndBelow (result - 1, (int) options.size()))
+            return;
+
+        safe->chord = options[(size_t) (result - 1)].chord;
+        safe->showChord();
+        if (safe->onChange)
+            safe->onChange (safe->chord);
+    });
+}
+
 void ChordPanel::paint (juce::Graphics& g)
 {
     const auto bounds = getLocalBounds().toFloat();
@@ -175,6 +231,15 @@ void ChordPanel::paint (juce::Graphics& g)
     g.setFont (juce::Font (juce::FontOptions (15.0f, juce::Font::bold)));
     g.drawText ("Chord " + juce::String (index + 1) + " of " + juce::String (count) + ":  " + Chords::name (chord),
         titleArea, juce::Justification::centredLeft, false);
+
+    // Borrowed chords are the twists: say so, in the same colour as the strip's star
+    if (Chords::isBorrowed (chord, key, scale))
+    {
+        g.setColour (twistColour);
+        g.setFont (juce::Font (juce::FontOptions (12.0f)));
+        g.drawText (juce::String::fromUTF8 ("\xe2\x98\x85") + " Twist: borrowed from outside the key",
+            titleArea.withTrimmedRight (10), juce::Justification::centredRight, false);
+    }
 }
 
 void ChordPanel::resized()
@@ -200,6 +265,7 @@ void ChordPanel::resized()
     place (row1, seventhLabel, seventhBox, 80);
     place (row1, extensionLabel, extensionBox, 90);
     place (row1, lengthLabel, lengthBox, 100);
+    swapButton.setBounds (row1.removeFromLeft (90).withTrimmedTop (16).withHeight (26));
 
     area.removeFromTop (6);
     auto row2 = area.removeFromTop (42);
