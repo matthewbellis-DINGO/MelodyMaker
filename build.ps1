@@ -1,0 +1,42 @@
+# Builds Melody Maker on Windows using Visual Studio's own copy of CMake.
+#
+#   .\build.cmd            Debug build (faster to compile, fine for testing)
+#   .\build.cmd -Release   Release build
+#   .\build.cmd -Clean     delete the Builds folder first, then build
+#
+# Local builds copy "Melody Maker.vst3" into ..\VST3 (D:\Plugin\VST3).
+# Close the plugin in Waveform before rebuilding, or the copy can fail.
+param([switch]$Release, [switch]$Clean)
+
+$ErrorActionPreference = "Stop"
+$config   = if ($Release) { "Release" } else { "Debug" }
+$root     = $PSScriptRoot
+$buildDir = Join-Path $root "Builds"
+
+$vswhere = Join-Path ${env:ProgramFiles(x86)} "Microsoft Visual Studio\Installer\vswhere.exe"
+if (-not (Test-Path $vswhere)) { throw "Visual Studio isn't installed." }
+$vs = & $vswhere -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
+if (-not $vs) { throw "Visual Studio's C++ tools aren't installed." }
+$cmake = Join-Path $vs "Common7\IDE\CommonExtensions\Microsoft\CMake\CMake\bin\cmake.exe"
+if (-not (Test-Path $cmake)) { throw "Visual Studio's CMake tools aren't installed." }
+
+if ($Clean -and (Test-Path $buildDir)) {
+    Write-Host "Removing the old Builds folder..."
+    Remove-Item $buildDir -Recurse -Force
+}
+
+$started = Get-Date
+& $cmake --version | Select-Object -First 1
+
+Write-Host "`nConfiguring..." -ForegroundColor Cyan
+& $cmake -S $root -B $buildDir -A x64
+if ($LASTEXITCODE -ne 0) { throw "Configure failed." }
+
+Write-Host "`nBuilding ($config)..." -ForegroundColor Cyan
+& $cmake --build $buildDir --config $config --parallel --target MelodyMaker_VST3 MelodyMaker_Standalone
+if ($LASTEXITCODE -ne 0) { throw "Build failed." }
+
+$vst3 = Join-Path (Split-Path $root -Parent) "VST3\Melody Maker.vst3"
+$mins = [math]::Round(((Get-Date) - $started).TotalMinutes, 1)
+Write-Host "`nDone in $mins min." -ForegroundColor Green
+Write-Host "VST3: $vst3"

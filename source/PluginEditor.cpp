@@ -5,44 +5,28 @@ PluginEditor::PluginEditor (PluginProcessor& p)
 {
     juce::ignoreUnused (processorRef);
 
-    addAndMakeVisible (inspectButton);
-
-    // this chunk of code instantiates and opens the melatonin inspector
-    inspectButton.onClick = [&] {
-        if (!inspector)
-        {
-            inspector = std::make_unique<melatonin::Inspector> (*this);
-            inspector->onClose = [this]() { inspector.reset(); };
-        }
-
-        inspector->setVisible (true);
-    };
-
     // Make sure that before the constructor has finished, you've set the
     // editor's size to whatever you need it to be.
-    setSize (400, 300);
-}
-
-PluginEditor::~PluginEditor()
-{
+    setSize (640, 400);
 }
 
 void PluginEditor::paint (juce::Graphics& g)
 {
     // (Our component is opaque, so we must completely fill the background with a solid colour)
-    g.fillAll (getLookAndFeel().findColour (juce::ResizableWindow::backgroundColourId));
+    g.fillAll (juce::Colour (0xff1e1f26));
 
-    auto area = getLocalBounds();
+    auto area = getLocalBounds().reduced (24);
+
     g.setColour (juce::Colours::white);
-    g.setFont (16.0f);
-    auto helloWorld = juce::String ("Hello from ") + PRODUCT_NAME_WITHOUT_VERSION + " v" VERSION + " running in " + CMAKE_BUILD_TYPE;
-    g.drawText (helloWorld, area.removeFromTop (150), juce::Justification::centred, false);
+    g.setFont (juce::Font (juce::FontOptions (32.0f, juce::Font::bold)));
+    g.drawText (PRODUCT_NAME_WITHOUT_VERSION, area.removeFromTop (48), juce::Justification::centredLeft, false);
+
+    g.setColour (juce::Colours::white.withAlpha (0.6f));
+    g.setFont (juce::Font (juce::FontOptions (16.0f)));
+    g.drawText (juce::String ("v") + VERSION + " - empty plugin (stage 1)", area.removeFromTop (28), juce::Justification::centredLeft, false);
 }
 
 void PluginEditor::resized()
 {
     // layout the positions of your child components here
-    auto area = getLocalBounds();
-    area.removeFromBottom(50);
-    inspectButton.setBounds (getLocalBounds().withSizeKeepingCentre(100, 50));
 }

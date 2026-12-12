@@ -2,31 +2,15 @@
 
 This file provides guidance to Claude Code (claude.ai/code) when working with code in this repository.
 
-## First-Time Setup
+## Melody Maker
 
-If the values below still say "Pamplejuce" or "Pamplejuce Demo", this project was freshly created from the template and hasn't been personalized yet. Ask the user:
+A VST3 instrument plugin that writes a short starter melody, previews it with one simple tone, and lets you drag it into the DAW as a MIDI clip. The full plan (controls, melody engine, 8 build stages) is the "Melody Idea Maker plugin plan" doc: https://claude.ai/artifact/Vo4RSrUtMA4oPxxz83xKSL
 
-1. **What's your plugin called?** (display name for DAWs, e.g. "Super Synth")
-2. **What's your company name?** (e.g. "My Audio Co")
-3. **What type of plugin is this?** (synth, effect, utility, etc.)
-4. **What IDE do you use?** (CLion, VS Code, Xcode, other)
-5. **Do you want CI/CD via GitHub Actions?** Note: public repos get unlimited CI minutes, but private repos have a limited monthly allowance. If they're on a private repo and want to avoid burning minutes during active development, suggest commenting out matrix entries in the workflow to build on just one platform (e.g. only their dev OS) and running tests only — they can re-enable the full matrix when preparing a release.
-6. **If using CI, do you need Intel IPP?** (provides SIMD-optimized DSP functions — if not, comment out the IPP install steps in the workflow to avoid CI failures)
-7. **Are you code signing?** Code signing is essentially required to distribute to anyone (beta testers, friends, customers) — without it, macOS Gatekeeper and Windows SmartScreen will block or warn on the plugin. But it can be set up later; it's fine to skip during early development. Ask separately for macOS and Windows:
-   - **macOS**: codesigning + notarization requires an Apple Developer account ($99/year). If not signing yet, comment out the codesign/notarize steps in the CI workflow. Guide: [How to code sign and notarize macOS audio plugins in CI](https://melatonin.dev/blog/how-to-code-sign-and-notarize-macos-audio-plugins-in-ci/)
-   - **Windows**: Azure Trusted Signing is the recommended approach (free tier available). If not signing yet, comment out the Azure signing step. Guide: [Code signing on Windows with Azure Trusted Signing](https://melatonin.dev/blog/code-signing-on-windows-with-azure-trusted-signing/)
-
-Then:
-- Update `CMakeLists.txt`: set `PROJECT_NAME` (no spaces), `PRODUCT_NAME` (display name), `COMPANY_NAME`, `BUNDLE_ID`, `PLUGIN_MANUFACTURER_CODE` (4 chars), and `PLUGIN_CODE` (4 chars)
-- Let the user know: builds default to **Debug** mode for development (faster builds, better debugging). If they're making music with the plugin and experiencing performance issues (audio dropouts, high CPU), they should ask to build in **Release** mode instead.
-- Rewrite the **Build Commands** section below to match their IDE:
-  - **CLion**: use `cmake-build-debug` / `cmake-build-release` as build directories (CLion's defaults — sharing them avoids duplicate builds). Use `-G Ninja` with CLion's bundled ninja so the `.ninja_log` format stays compatible between CLI and IDE builds.
-  - **VS Code**: use `build` or `Builds` as the build directory. Recommend Ninja + the CMake Tools extension.
-  - **Xcode**: use `-G Xcode` and open the generated `.xcodeproj`. CLI builds can use `Builds` with Ninja.
-- If they don't want CI right now, comment out the platforms in the matrix they don't need
-- If they don't need IPP, comment out the IPP install steps in the workflow
-- If they're not code signing on a platform, comment out the relevant signing/notarization steps in the workflow
-- Remove this setup section from CLAUDE.md once complete
+- Owner: Matthew Bellis. Develops on Windows, tests in Waveform Free.
+- Names and IDs: PROJECT_NAME `MelodyMaker`, PRODUCT_NAME `Melody Maker`, COMPANY_NAME `Matthew Bellis`, manufacturer code `Mbel`, plugin code `Mmk1`. Don't change the codes: hosts use them to recognise the plugin in saved projects.
+- Plugin type: instrument (IS_SYNTH, MIDI in, no MIDI out). Formats: VST3 and Standalone. AU, AUv3 and CLAP are off. Intel IPP is off.
+- CI: GitHub Actions on a public repo (github.com/matthewbellis-DINGO/MelodyMaker). Windows only, no code signing yet.
+- Work one stage at a time, and let Matthew test each stage in Waveform before starting the next.
 
 ## About This Project
 
@@ -36,29 +20,17 @@ The template provides the build system, CI/CD, and project structure. The plugin
 
 ## Build Commands
 
-```bash
-# Configure (run once, or after CMakeLists.txt changes)
-cmake -B Builds -DCMAKE_BUILD_TYPE=Debug
+Windows, from the repo folder in PowerShell. `build.cmd` runs `build.ps1`, which finds Visual Studio 2026 with vswhere and uses its bundled CMake (CMake isn't on PATH):
 
-# Build
-cmake --build Builds --config Debug
-
-# Run tests (from project root)
-ctest --test-dir Builds --verbose --output-on-failure
-
-# Or run tests directly
-./Builds/Tests
-
-# Run a single test by name
-./Builds/Tests "[test name]"
-
-# Run benchmarks
-./Builds/Benchmarks
+```powershell
+.\build.cmd            # Debug build of the VST3 and Standalone targets
+.\build.cmd -Release   # Release build
+.\build.cmd -Clean     # delete Builds/ first
 ```
 
-For faster builds, add Ninja: `cmake -B Builds -G Ninja -DCMAKE_BUILD_TYPE=Debug`
-
-On macOS for universal binary: `-DCMAKE_OSX_ARCHITECTURES="arm64;x86_64"`
+- Local builds copy `Melody Maker.vst3` into `..\VST3` (D:\Plugin\VST3). A junction, `C:\Program Files\Common Files\VST3\MelodyMaker-dev`, points at that folder, so Waveform finds the plugin without admin rights on every build.
+- Close the plugin in Waveform before rebuilding, or the copy step can fail because the file is in use.
+- Tests: build the `Tests` target, then `ctest --test-dir Builds -C Debug --output-on-failure`. CI runs tests and pluginval on every push.
 
 ## Project Structure
 

@@ -17,7 +17,7 @@ include(JUCEDefaults)
 # This is the internal name of the project and the name of JUCE's shared code target
 # Note: This cannot have spaces (it may be 2024, but you can't have it all!)
 # Worry not, JUCE's PRODUCT_NAME can have spaces (and is what DAWs display)
-set(PROJECT_NAME "Pamplejuce")
+set(PROJECT_NAME "MelodyMaker")
 
 # Worry not, JUCE's PRODUCT_NAME can have spaces (and is what DAWs will display)
 # You can also just have it be the same thing as PROJECT_NAME
@@ -25,17 +25,28 @@ set(PROJECT_NAME "Pamplejuce")
 #   set(PROJECT_NAME "MyPlugin_v${MAJOR_VERSION}")
 # Doing so enables major versions to show up in IDEs and DAWs as separate plugins
 # allowing you to change parameters and behavior without breaking existing user projects
-set(PRODUCT_NAME "Pamplejuce Demo")
+set(PRODUCT_NAME "Melody Maker")
 
 # Change me! Used for the MacOS bundle name and Installers
-set(COMPANY_NAME "Pamplejuce Company")
+set(COMPANY_NAME "Matthew Bellis")
 
 # Change me! Used for the MacOS bundle identifier (and signing)
-set(BUNDLE_ID "com.pamplejuce.pamplejuce")
+set(BUNDLE_ID "com.matthewbellis.melodymaker")
 
 # Change me! Set the plugin formats you want built
 # Valid choices: AAX Unity VST VST3 AU AUv3 Standalone
-set(FORMATS Standalone AU VST3 AUv3)
+set(FORMATS Standalone VST3)
+
+# Local builds copy the VST3 into a folder you can write to (..\VST3 next to the repo,
+# so D:\Plugin\VST3), which means building doesn't need admin rights.
+# CI builds (GitHub Actions) skip the copy.
+get_filename_component(DEFAULT_VST3_DIR "${CMAKE_CURRENT_SOURCE_DIR}/../VST3" ABSOLUTE)
+set(MELODYMAKER_VST3_DIR "${DEFAULT_VST3_DIR}" CACHE PATH "Where local builds copy the VST3")
+if (DEFINED ENV{CI})
+    set(COPY_AFTER_BUILD FALSE)
+else ()
+    set(COPY_AFTER_BUILD TRUE)
+endif ()
 
 # Force JUCE to work with sccache
 # instruct MSVC to embed debug info (/Z7) instead of emitting a .pdb
@@ -57,8 +68,8 @@ include(PamplejuceFunctions)
 # On Github Actions, this is done as a part of actions/checkout
 add_subdirectory(JUCE)
 
-# Add CLAP format
-add_subdirectory(modules/clap-juce-extensions EXCLUDE_FROM_ALL)
+# CLAP format is off for now (v1 is VST3 only)
+# add_subdirectory(modules/clap-juce-extensions EXCLUDE_FROM_ALL)
 
 # Add any other modules you want modules here, before the juce_add_plugin call
 # juce_add_module(modules/my_module)
@@ -75,18 +86,25 @@ juce_add_plugin("${PROJECT_NAME}"
     COMPANY_NAME "${COMPANY_NAME}"
     BUNDLE_ID "${BUNDLE_ID}"
 
-    # On MacOS, plugin is copied to /Users/yourname/Library/Audio/Plug-Ins/
-    COPY_PLUGIN_AFTER_BUILD TRUE
+    # Local builds copy the VST3 to MELODYMAKER_VST3_DIR (see top of file)
+    COPY_PLUGIN_AFTER_BUILD ${COPY_AFTER_BUILD}
+    VST3_COPY_DIR "${MELODYMAKER_VST3_DIR}"
+
+    # An instrument: it loads on a track like a synth and plays its own preview sound
+    IS_SYNTH TRUE
+    NEEDS_MIDI_INPUT TRUE
+    NEEDS_MIDI_OUTPUT FALSE
+    IS_MIDI_EFFECT FALSE
 
     # Change me!
     # A four-character plugin id
     # First character MUST be uppercase for AU formats
-    PLUGIN_MANUFACTURER_CODE Pamp
+    PLUGIN_MANUFACTURER_CODE Mbel
 
     # Change me!
     # A unique four-character plugin id
     # Note: this must have at least one upper-case character
-    PLUGIN_CODE P001
+    PLUGIN_CODE Mmk1
     FORMATS "${FORMATS}"
 
     # The name of your final executable
@@ -99,9 +117,10 @@ juce_add_plugin("${PROJECT_NAME}"
 # Without running into ODR violations
 add_library(SharedCode INTERFACE)
 
-clap_juce_extensions_plugin(TARGET "${PROJECT_NAME}"
-    CLAP_ID "${BUNDLE_ID}"
-    CLAP_FEATURES audio-effect)
+# CLAP is off for now (v1 is VST3 only)
+# clap_juce_extensions_plugin(TARGET "${PROJECT_NAME}"
+#     CLAP_ID "${BUNDLE_ID}"
+#     CLAP_FEATURES instrument synthesizer)
 
 # Enable fast math, C++23 and a few other target defaults
 pamplejuce_shared_code_defaults()
@@ -138,7 +157,7 @@ target_compile_definitions(SharedCode
     VERSION="${CURRENT_VERSION}"
 
     # JucePlugin_Name is for some reason doesn't use the nicer PRODUCT_NAME
-    PRODUCT_NAME_WITHOUT_VERSION="Pamplejuce"
+    PRODUCT_NAME_WITHOUT_VERSION="Melody Maker"
 )
 
 # Link to any other modules you added (with juce_add_module) here!
@@ -162,8 +181,8 @@ target_link_libraries(SharedCode
 # Link the JUCE plugin targets our SharedCode target
 target_link_libraries("${PROJECT_NAME}" PRIVATE SharedCode)
 
-# IPP support, comment out to disable
-include(PamplejuceIPP)
+# IPP support is off (not needed for a MIDI melody generator)
+# include(PamplejuceIPP)
 
 # Everything related to the tests target
 pamplejuce_add_tests()
