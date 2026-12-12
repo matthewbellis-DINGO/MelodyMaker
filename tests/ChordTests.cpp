@@ -718,3 +718,47 @@ TEST_CASE ("Swap menu works in every key and scale", "[chords][swap]")
                 }
     CHECK (failures == 0);
 }
+
+//==============================================================================
+// Copy loop
+
+TEST_CASE ("Copy loop adds the loop again, or doubles everything", "[chords][copy]")
+{
+    auto p = Chords::generate (makeSettings (4, 0, 1, 0), 42);
+    REQUIRE (p.chords.size() == 4);
+    const auto original = p.chords;
+
+    // Once more: 4 -> 8 bars, the same four chords again
+    REQUIRE (Chords::addLoop (p));
+    REQUIRE (p.chords.size() == 8);
+    CHECK (p.copiedLoop == 4);
+    CHECK (p.totalSteps() == 8 * Engine::stepsPerBar);
+    CHECK (p.chords[4].start == 4 * Engine::stepsPerBar);
+    for (size_t i = 0; i < 8; ++i)
+        CHECK (p.chords[i].sameHarmony (original[i % 4]));
+    CHECK (Chords::loopLength (p) == Chords::loopLength ([&] { auto q = p; q.chords = original; return q; }()));
+
+    // A twist in the second loop stays where it is: the next copy is the first loop
+    p.chords[7].root = (p.chords[7].root + 1) % 12;
+    REQUIRE (Chords::addLoop (p));
+    REQUIRE (p.chords.size() == 12);
+    for (size_t i = 8; i < 12; ++i)
+        CHECK (p.chords[i].sameHarmony (original[i - 8]));
+    CHECK (! p.chords[11].sameHarmony (p.chords[7]));
+
+    // Double everything copies the twist too, and the loop is still the first four
+    REQUIRE (Chords::doubleEverything (p));
+    REQUIRE (p.chords.size() == 24);
+    CHECK (p.chords[19].sameHarmony (p.chords[7]));
+    CHECK (p.copiedLoop == 4);
+    CHECK (p.totalSteps() == 24 * Engine::stepsPerBar);
+
+    // Never past 32 bars
+    CHECK (! Chords::doubleEverything (p));
+    CHECK (p.chords.size() == 24);
+    CHECK (Chords::addLoop (p));
+    CHECK (Chords::addLoop (p));
+    CHECK (p.totalSteps() == Chords::maxBars * Engine::stepsPerBar);
+    CHECK (! Chords::addLoop (p));
+    CHECK (p.chords.size() == 32);
+}

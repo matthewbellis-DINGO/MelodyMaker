@@ -257,14 +257,15 @@ Chords::Progression PluginProcessor::getProgression() const
     return progression;
 }
 
-void PluginProcessor::chordsEdited (std::function<void (Chords::Progression&)> edit)
+void PluginProcessor::chordsEdited (std::function<void (Chords::Progression&)> edit, bool marksEdited)
 {
     {
         const juce::ScopedLock lock (melodyLock);
         edit (progression);
         Chords::relayout (progression);
         Chords::revoice (progression);
-        progression.edited = true;
+        if (marksEdited)
+            progression.edited = true;
     }
 
     ideaChanged.sendChangeMessage();
@@ -305,6 +306,8 @@ void PluginProcessor::addChordAfter (int index)
 
         const auto position = juce::jlimit (0, (int) p.chords.size(), index + 1);
         p.chords.insert (p.chords.begin() + position, chord);
+        if (position < p.copiedLoop)
+            ++p.copiedLoop; // added inside the loop Copy loop repeats
     });
 }
 
@@ -312,7 +315,12 @@ void PluginProcessor::duplicateChord (int index)
 {
     chordsEdited ([&] (Chords::Progression& p) {
         if (juce::isPositiveAndBelow (index, (int) p.chords.size()))
-            p.chords.insert (p.chords.begin() + index + 1, p.chords[(size_t) index]);
+        {
+            const auto copy = p.chords[(size_t) index];
+            p.chords.insert (p.chords.begin() + index + 1, copy);
+            if (index + 1 < p.copiedLoop)
+                ++p.copiedLoop;
+        }
     });
 }
 
@@ -320,8 +328,21 @@ void PluginProcessor::deleteChord (int index)
 {
     chordsEdited ([&] (Chords::Progression& p) {
         if (juce::isPositiveAndBelow (index, (int) p.chords.size()))
+        {
             p.chords.erase (p.chords.begin() + index);
+            if (index < p.copiedLoop)
+                p.copiedLoop = juce::jmax (1, p.copiedLoop - 1);
+        }
     });
+}
+
+bool PluginProcessor::copyLoop (bool everything)
+{
+    bool copied = false;
+    chordsEdited ([&] (Chords::Progression& p) {
+        copied = everything ? Chords::doubleEverything (p) : Chords::addLoop (p);
+    }, false);
+    return copied;
 }
 
 void PluginProcessor::generateMelody()
@@ -464,6 +485,7 @@ juce::ValueTree PluginProcessor::chordsToTree (const Chords::Progression& p)
     tree.setProperty ("feel", p.feel, nullptr);
     tree.setProperty ("variation", p.variation, nullptr);
     tree.setProperty ("sameShape", p.sameShape, nullptr);
+    tree.setProperty ("copiedLoop", p.copiedLoop, nullptr);
 
     for (const auto& chord : p.chords)
     {
@@ -508,6 +530,7 @@ Chords::Progression PluginProcessor::treeToChords (const juce::ValueTree& tree)
     p.feel = tree.getProperty ("feel").toString();
     p.variation = tree.getProperty ("variation").toString();
     p.sameShape = tree.getProperty ("sameShape", false);
+    p.copiedLoop = tree.getProperty ("copiedLoop", 0); // from v0.0.11
 
     for (const auto& child : tree)
     {

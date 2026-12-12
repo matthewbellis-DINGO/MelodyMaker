@@ -60,6 +60,12 @@ PluginEditor::PluginEditor (PluginProcessor& p)
     };
     addAndMakeVisible (startBlankButton);
 
+    styleButton (copyLoopButton, chordAccent.darker (0.3f));
+    copyLoopButton.setButtonText (juce::String::fromUTF8 ("Copy loop\xe2\x80\xa6"));
+    copyLoopButton.setTooltip ("Repeat the progression so it runs longer, then twist a chord near the end");
+    copyLoopButton.onClick = [this] { showCopyLoopMenu(); };
+    addAndMakeVisible (copyLoopButton);
+
     // Soul colour: a switch, saved with the project like the other settings
     soulButton.setClickingTogglesState (true);
     soulButton.setColour (juce::TextButton::buttonColourId, panel);
@@ -236,12 +242,47 @@ void PluginEditor::changeListenerCallback (juce::ChangeBroadcaster*)
     dragMelody.setEnabled (hasMelody);
     dragChords.setEnabled (hasChords);
     dragBass.setEnabled (hasChords);
+    copyLoopButton.setEnabled (hasChords);
 
     // Keep the chord editor in step (an edit, an undo by the DAW, a reopened project...)
     selectChord (selectedChord);
 
     updateInfo();
     timerCallback();
+}
+
+void PluginEditor::showCopyLoopMenu()
+{
+    const auto progression = processorRef.getProgression();
+    if (progression.isEmpty())
+        return;
+
+    auto once = progression, doubled = progression;
+    const bool canAdd = Chords::addLoop (once);
+    const bool canDouble = Chords::doubleEverything (doubled);
+
+    const auto arrow = juce::String::fromUTF8 ("\xe2\x86\x92"), dash = juce::String::fromUTF8 ("\xe2\x80\x93");
+    const auto bars = [] (const Chords::Progression& p) { return juce::String (p.totalSteps() / Engine::stepsPerBar); };
+    const auto from = bars (progression);
+    const int loop = Chords::loopToCopy (progression);
+    const auto loopChords = loop == 1 ? juce::String ("chord 1") : "chords 1" + dash + juce::String (loop);
+
+    juce::PopupMenu menu;
+    menu.addSectionHeader ("Repeat it, then twist a chord near the end");
+    menu.addItem (juce::PopupMenu::Item ("Add the loop once more (" + loopChords + "):   " + from + " " + arrow + " " + (canAdd ? bars (once) : juce::String ("too long")) + " bars")
+                      .setID (1)
+                      .setEnabled (canAdd));
+    menu.addItem (juce::PopupMenu::Item ("Double everything, twists included:   " + from + " " + arrow + " " + (canDouble ? bars (doubled) : juce::String ("too long")) + " bars")
+                      .setID (2)
+                      .setEnabled (canDouble));
+    if (! canAdd || ! canDouble)
+        menu.addItem (juce::PopupMenu::Item ("Up to " + juce::String (Chords::maxBars) + " bars").setEnabled (false));
+
+    juce::Component::SafePointer<PluginEditor> safe (this);
+    menu.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (&copyLoopButton), [safe] (int result) {
+        if (safe != nullptr && (result == 1 || result == 2))
+            safe->processorRef.copyLoop (result == 2);
+    });
 }
 
 void PluginEditor::startDrag (DragKind kind)
@@ -400,6 +441,8 @@ void PluginEditor::resized()
     newChordsButton.setBounds (actions.removeFromLeft (110));
     actions.removeFromLeft (6);
     startBlankButton.setBounds (actions.removeFromLeft (100));
+    actions.removeFromLeft (6);
+    copyLoopButton.setBounds (actions.removeFromLeft (100));
     actions.removeFromLeft (6);
     soulButton.setBounds (actions.removeFromLeft (104));
     actions.removeFromLeft (12);

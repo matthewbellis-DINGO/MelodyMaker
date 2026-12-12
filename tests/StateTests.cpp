@@ -230,6 +230,35 @@ TEST_CASE ("Editing chords: change, add, duplicate, delete", "[chords][editor]")
     CHECK (plugin.getProgression().chords.size() == 5);
 }
 
+TEST_CASE ("Copy loop keeps the name, and remembers the loop", "[state][chords][copy]")
+{
+    PluginProcessor original;
+    original.generateChords();
+    const auto before = original.getProgression();
+
+    REQUIRE (original.copyLoop (false));
+    auto p = original.getProgression();
+    CHECK (p.chords.size() == 8);
+    CHECK (! p.edited); // a copy isn't an edit, so the strip keeps the name
+    CHECK (Chords::describe (p) == Chords::describe (before));
+
+    // Chords removed from or added to the first loop change what Copy loop repeats
+    original.deleteChord (0);
+    CHECK (original.getProgression().copiedLoop == 3);
+    original.duplicateChord (0);
+    CHECK (original.getProgression().copiedLoop == 4);
+    original.addChordAfter (6); // after the loop: no change
+    CHECK (original.getProgression().copiedLoop == 4);
+
+    juce::MemoryBlock saved;
+    original.getStateInformation (saved);
+
+    PluginProcessor reopened;
+    reopened.setStateInformation (saved.getData(), (int) saved.getSize());
+    CHECK (reopened.getProgression().copiedLoop == 4);
+    CHECK ((reopened.getProgression().chords == original.getProgression().chords));
+}
+
 TEST_CASE ("Start blank gives just the home chord", "[chords][editor]")
 {
     PluginProcessor plugin;

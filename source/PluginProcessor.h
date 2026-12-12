@@ -51,6 +51,7 @@ public:
     void addChordAfter (int index);           // the home chord, as long as the chord before it
     void duplicateChord (int index);
     void deleteChord (int index);
+    bool copyLoop (bool everything);          // Copy loop: the loop once more, or everything again
 
     void generateMelody();                    // a new seed with the current settings (and the chords' scale)
     Engine::Melody getMelody() const;         // a copy, safe to call from any thread
@@ -75,7 +76,9 @@ public:
 private:
     static juce::ValueTree melodyToTree (const Engine::Melody&);
     static Engine::Melody treeToMelody (const juce::ValueTree&);
-    void chordsEdited (std::function<void (Chords::Progression&)> edit); // applies an edit, revoices, tells the window and the DAW
+    // Applies an edit, revoices, tells the window and the DAW. Copies don't count as edits,
+    // so the progression keeps its name.
+    void chordsEdited (std::function<void (Chords::Progression&)> edit, bool marksEdited = true);
     static juce::ValueTree chordsToTree (const Chords::Progression&);
     static Chords::Progression treeToChords (const juce::ValueTree&);
 

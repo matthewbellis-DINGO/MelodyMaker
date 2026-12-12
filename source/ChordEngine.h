@@ -46,6 +46,10 @@ namespace Chords
         // new root, so every note moves the same distance.
         bool sameShape = false;
 
+        // Copy loop: how many chords the loop had when it was first copied, so later
+        // copies repeat that loop and not your twists. 0 = never copied: all of them.
+        int copiedLoop = 0;
+
         std::vector<Chord> chords;
 
         // Whole bars: the end of the last chord, rounded up to a bar line.
@@ -99,6 +103,14 @@ namespace Chords
 
     // "●○○" to "●●●", for the Swap menu
     juce::String surpriseDots (int surprise);
+
+    // Copy loop: repeat the progression so the ear settles into it, then twist a chord
+    // near the end. Neither goes past maxBars; each returns false and changes nothing if
+    // it would.
+    constexpr int maxBars = 32;
+    int loopToCopy (const Progression&);  // how many chords "the loop" is
+    bool addLoop (Progression&);          // the loop once more on the end (4 -> 8 -> 12 bars)
+    bool doubleEverything (Progression&); // everything again, twists included (4 -> 8 -> 16)
 
     // Chooses the notes for a chord so each note moves as little as possible from
     // the previous chord, like a keys player would. Empty previous = the first chord.

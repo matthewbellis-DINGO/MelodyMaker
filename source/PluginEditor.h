@@ -36,6 +36,7 @@ private:
     void startDrag (DragKind kind); // writes a .mid file and drags it out
     juce::TextButton* laneToggle (int lane);
     void selectChord (int index); // -1 closes the chord editor
+    void showCopyLoopMenu();
 
     // This reference is provided as a quick way for your editor to
     // access the processor object that created it.
@@ -47,6 +48,7 @@ private:
 
     juce::TextButton newChordsButton { "New chords" }, startBlankButton { "Start blank" }, newMelodyButton { "New melody" };
     juce::TextButton soulButton { "Soul colour" };
+    juce::TextButton copyLoopButton;
     juce::TextEditor nameEditor;
     DragButton dragChords { "Drag chords", "Drag onto a track to drop the chords in as a MIDI clip" };
     DragButton dragMelody { "Drag melody", "Drag onto a track to drop the melody in as a MIDI clip" };

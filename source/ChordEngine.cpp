@@ -1238,4 +1238,43 @@ namespace Chords
         result.insert (result.end(), twists.begin(), twists.end());
         return result;
     }
+    //==============================================================================
+    // Copy loop
+    int loopToCopy (const Progression& progression)
+    {
+        const int count = (int) progression.chords.size();
+        return progression.copiedLoop > 0 ? juce::jmin (progression.copiedLoop, count) : count;
+    }
+
+    namespace
+    {
+        bool appendChords (Progression& progression, std::vector<Chord> extra)
+        {
+            int extraSteps = 0;
+            for (const auto& chord : extra)
+                extraSteps += chord.length;
+
+            Progression longer = progression;
+            longer.copiedLoop = loopToCopy (progression);
+            longer.chords.insert (longer.chords.end(), extra.begin(), extra.end());
+            relayout (longer);
+            if (extra.empty() || longer.totalSteps() > maxBars * Engine::stepsPerBar)
+                return false;
+
+            revoice (longer);
+            progression = std::move (longer);
+            return true;
+        }
+    }
+
+    bool addLoop (Progression& progression)
+    {
+        const auto& chords = progression.chords;
+        return appendChords (progression, { chords.begin(), chords.begin() + loopToCopy (progression) });
+    }
+
+    bool doubleEverything (Progression& progression)
+    {
+        return appendChords (progression, progression.chords);
+    }
 }
