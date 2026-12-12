@@ -271,6 +271,8 @@ jobs:
     if: contains(github.ref, 'tags/v')
     runs-on: ubuntu-latest
     needs: build_and_test
+    permissions:
+      contents: write # to create the GitHub release and attach the installer
 
     steps:
       - name: Get Artifacts

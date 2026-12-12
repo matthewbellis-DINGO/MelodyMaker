@@ -1,9 +1,9 @@
 name: Linux CI Image
 
+# Left over from the pamplejuce template: it builds the template author's Linux image and
+# can't push it from this repo. Melody Maker only builds for Windows, so it never runs on its own.
 on:
   workflow_dispatch:
-  push:
-    paths: ['.github/docker/linux-ci.Dockerfile']
 
 jobs:
   build:
