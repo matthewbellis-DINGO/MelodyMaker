@@ -5,7 +5,7 @@
 #   .\build.cmd -Clean     delete the Builds folder first, then build
 #
 # Local builds copy "Melody Maker.vst3" into ..\VST3 (D:\Plugin\VST3).
-# Close the plugin in Waveform before rebuilding, or the copy can fail.
+# Quit Waveform before rebuilding, or the copy can fail (the plugin file is in use).
 param([switch]$Release, [switch]$Clean)
 
 $ErrorActionPreference = "Stop"

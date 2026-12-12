@@ -1,6 +1,7 @@
 #pragma once
 
 #include <juce_audio_processors/juce_audio_processors.h>
+#include "Params.h"
 
 class PluginProcessor : public juce::AudioProcessor
 {
@@ -33,6 +34,9 @@ public:
 
     void getStateInformation (juce::MemoryBlock& destData) override;
     void setStateInformation (const void* data, int sizeInBytes) override;
+
+    // All of the plugin's settings (see Params.h). Saved with the DAW project.
+    juce::AudioProcessorValueTreeState apvts { *this, nullptr, "MelodyMakerState", Params::createLayout() };
 
 private:
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (PluginProcessor)

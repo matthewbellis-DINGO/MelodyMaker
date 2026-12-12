@@ -10,7 +10,9 @@ A VST3 instrument plugin that writes a short starter melody, previews it with on
 - Names and IDs: PROJECT_NAME `MelodyMaker`, PRODUCT_NAME `Melody Maker`, COMPANY_NAME `Matthew Bellis`, manufacturer code `Mbel`, plugin code `Mmk1`. Don't change the codes: hosts use them to recognise the plugin in saved projects.
 - Plugin type: instrument (IS_SYNTH, MIDI in, no MIDI out). Formats: VST3 and Standalone. AU, AUv3 and CLAP are off. Intel IPP is off.
 - CI: GitHub Actions on a public repo (github.com/matthewbellis-DINGO/MelodyMaker). Windows only, no code signing yet.
+- Settings live in `source/Params.h` (IDs, choice lists, defaults) and in the processor's `apvts`. Projects save choices by list position, so never rename an ID or reorder a list: add new choices at the end.
 - Work one stage at a time, and let Matthew test each stage in Waveform before starting the next.
+- Done: stage 1 (empty plugin), stage 2 (controls that save with the project).
 
 ## About This Project
 
@@ -29,7 +31,7 @@ Windows, from the repo folder in PowerShell. `build.cmd` runs `build.ps1`, which
 ```
 
 - Local builds copy `Melody Maker.vst3` into `..\VST3` (D:\Plugin\VST3). A junction, `C:\Program Files\Common Files\VST3\MelodyMaker-dev`, points at that folder, so Waveform finds the plugin without admin rights on every build.
-- Close the plugin in Waveform before rebuilding, or the copy step can fail because the file is in use.
+- Quit Waveform before rebuilding: it keeps the plugin file open while a project uses it, so the copy step fails.
 - Tests: build the `Tests` target, then `ctest --test-dir Builds -C Debug --output-on-failure`. CI runs tests and pluginval on every push.
 
 ## Project Structure

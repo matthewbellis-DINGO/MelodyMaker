@@ -1,0 +1,63 @@
+#pragma once
+
+#include <juce_audio_processors/juce_audio_processors.h>
+
+// Melody Maker's settings: bars, key, scale, mood and busyness.
+//
+// Projects save each setting under its ID, and save choices by their position in
+// the list. So never rename an ID or reorder a list. New choices go on the end.
+namespace Params
+{
+    inline const juce::String bars { "bars" };
+    inline const juce::String key { "key" };
+    inline const juce::String scale { "scale" };
+    inline const juce::String mood { "mood" };
+    inline const juce::String busyness { "busyness" };
+
+    inline const juce::StringArray barChoices { "2", "4", "8", "16" };
+
+    inline const juce::StringArray keyChoices { "C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B" };
+
+    // "From mood" lets the mood pick the scale. The rest override it.
+    inline const juce::StringArray scaleChoices {
+        "From mood",
+        "Major",
+        "Major pentatonic",
+        "Lydian",
+        "Mixolydian",
+        "Natural minor",
+        "Minor pentatonic",
+        "Harmonic minor",
+        "Dorian",
+        "Phrygian",
+        "Blues",
+    };
+
+    inline const juce::StringArray moodChoices { "Euphoric", "Dark", "Dreamy" };
+
+    // Defaults for a new instance: 4 bars, C, From mood, Euphoric, 50%
+    inline constexpr int defaultBarsIndex = 1;
+    inline constexpr float defaultBusyness = 50.0f;
+
+    inline juce::AudioProcessorValueTreeState::ParameterLayout createLayout()
+    {
+        using namespace juce;
+        AudioProcessorValueTreeState::ParameterLayout layout;
+
+        layout.add (std::make_unique<AudioParameterChoice> (ParameterID { bars, 1 }, "Bars", barChoices, defaultBarsIndex));
+        layout.add (std::make_unique<AudioParameterChoice> (ParameterID { key, 1 }, "Key", keyChoices, 0));
+        layout.add (std::make_unique<AudioParameterChoice> (ParameterID { scale, 1 }, "Scale", scaleChoices, 0));
+        layout.add (std::make_unique<AudioParameterChoice> (ParameterID { mood, 1 }, "Mood", moodChoices, 0));
+        layout.add (std::make_unique<AudioParameterFloat> (
+            ParameterID { busyness, 1 },
+            "Busyness",
+            NormalisableRange<float> (0.0f, 100.0f, 1.0f),
+            defaultBusyness,
+            AudioParameterFloatAttributes()
+                .withLabel ("%")
+                .withStringFromValueFunction ([] (float value, int) { return String (roundToInt (value)) + "%"; })
+                .withValueFromStringFunction ([] (const String& text) { return text.retainCharacters ("0123456789.").getFloatValue(); })));
+
+        return layout;
+    }
+}

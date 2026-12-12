@@ -18,4 +18,4 @@ The built plugin is copied to `..\VST3\Melody Maker.vst3`.
 
 ## Status
 
-Stage 1 of 8: an empty plugin that loads in a DAW and opens.
+Stage 2 of 8: bars, key, scale, mood and busyness controls that save with the project.
