@@ -210,6 +210,7 @@ TEST_CASE ("Editing chords: change, add, duplicate, delete", "[chords][editor]")
     chord.root = 5;
     chord.quality = Chords::Quality::major;
     chord.seventh = Chords::Seventh::major7;
+    chord.upper = Chords::Upper::none; // House often adds a 9th: clear it, or this is Fmaj9
     chord.length = 32;
     plugin.setChord (1, chord);
 

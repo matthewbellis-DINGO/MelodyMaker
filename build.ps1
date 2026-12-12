@@ -3,10 +3,12 @@
 #   .\build.cmd            Debug build (faster to compile, fine for testing)
 #   .\build.cmd -Release   Release build
 #   .\build.cmd -Clean     delete the Builds folder first, then build
+#   .\build.cmd -Test      build and run the test suite (Waveform can stay open)
+#   .\build.cmd -Release -Test   the same, in Release like the cloud build
 #
 # Local builds copy "Melody Maker.vst3" into ..\VST3 (D:\Plugin\VST3).
 # Quit Waveform before rebuilding, or the copy can fail (the plugin file is in use).
-param([switch]$Release, [switch]$Clean)
+param([switch]$Release, [switch]$Clean, [switch]$Test)
 
 $ErrorActionPreference = "Stop"
 $config   = if ($Release) { "Release" } else { "Debug" }
@@ -14,8 +16,9 @@ $root     = $PSScriptRoot
 $buildDir = Join-Path $root "Builds"
 
 # Waveform keeps the plugin file locked while it's running, which makes the final copy fail
+# (the tests don't touch the plugin file, so they don't mind)
 $waveform = Get-Process -ErrorAction SilentlyContinue | Where-Object { $_.ProcessName -like "Waveform*" }
-if ($waveform) {
+if ($waveform -and -not $Test) {
     Write-Host "Waveform is still running. Quit it fully, then build again." -ForegroundColor Yellow
     Write-Host "(It keeps Melody Maker's file locked, so the new build can't be copied in.)"
     exit 1
@@ -39,6 +42,21 @@ $started = Get-Date
 Write-Host "`nConfiguring..." -ForegroundColor Cyan
 & $cmake -S $root -B $buildDir -A x64
 if ($LASTEXITCODE -ne 0) { throw "Configure failed." }
+
+if ($Test) {
+    Write-Host "`nBuilding the tests ($config)..." -ForegroundColor Cyan
+    & $cmake --build $buildDir --config $config --parallel --target Tests
+    if ($LASTEXITCODE -ne 0) { throw "Building the tests failed." }
+
+    Write-Host "`nRunning the tests..." -ForegroundColor Cyan
+    $testsExe = Join-Path $buildDir "$config\Tests.exe"
+    & $testsExe
+    $result = $LASTEXITCODE
+    $mins = [math]::Round(((Get-Date) - $started).TotalMinutes, 1)
+    if ($result -eq 0) { Write-Host "`nAll tests passed ($mins min)." -ForegroundColor Green }
+    else { Write-Host "`nSome tests failed: paste the FAILED parts above into the chat." -ForegroundColor Yellow }
+    exit $result
+}
 
 Write-Host "`nBuilding ($config)..." -ForegroundColor Cyan
 & $cmake --build $buildDir --config $config --parallel --target MelodyMaker_VST3 MelodyMaker_Standalone

@@ -127,13 +127,20 @@ jobs:
       # (including Claude, through the API) can read on the run's summary page.
       - name: Show errors
         if: failure()
+        shell: bash {0} # no "exit on error": this step must never fail itself
         run: |
           for f in configure build test pluginval; do
             [ -f "$f.log" ] || continue
-            { echo "== $f: error lines"; grep -inE "error|failed" "$f.log" | head -40; echo "== $f: last 40 lines"; tail -n 40 "$f.log"; } > "$f-errors.txt"
-            msg=$(sed -e 's/%/%25/g' -e 's/\r/%0D/g' "$f-errors.txt" | sed -e ':a;N;$!ba;s/\n/%0A/g')
-            echo "::error title=$f log::$msg"
+            {
+              echo "== $f: error lines"
+              grep -a -inE "error|failed|FAILED" "$f.log" | head -60
+              echo "== $f: last 40 lines"
+              tail -n 40 "$f.log"
+            } | tr -d '\r' | cut -c1-300 > "$f-errors.txt"
+            msg=$(sed -e 's/%/%25/g' "$f-errors.txt" | awk 'BEGIN{ORS="%0A"} {print}')
+            echo "::error title=$f log::${msg:0:30000}"
           done
+          exit 0
 
       - name: Import Certificates (macOS)
         uses: sudara/basic-macos-keychain-action@v1
