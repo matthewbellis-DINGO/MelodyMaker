@@ -4,9 +4,11 @@
 #include "ChordEngine.h"
 
 // Draws the idea as three stacked lanes, so the parts never overlap:
-// chords on top (with chord names above), the melody in the middle, the bass at the bottom.
+// chords on top, the melody in the middle, the bass at the bottom. Above them, the chord
+// strip: the progression's numerals and name, then each chord's name and numeral.
 // Hidden lanes give their space to the others. Dragging a lane drags that part out.
-class PianoRoll : public juce::Component
+class PianoRoll : public juce::Component,
+                  public juce::TooltipClient
 {
 public:
     enum Lane { chordsLane = 0, melodyLane = 1, bassLane = 2, numLanes = 3 };
@@ -26,6 +28,7 @@ public:
     void mouseMove (const juce::MouseEvent&) override;
     void mouseDrag (const juce::MouseEvent&) override;
     void mouseUp (const juce::MouseEvent&) override;
+    juce::String getTooltip() override; // the progression's feel, over its name
 
 private:
     struct LaneArea
@@ -47,7 +50,7 @@ private:
     bool visible[numLanes] { true, true, true };
 
     std::vector<LaneArea> lanes;
-    juce::Rectangle<int> barNumberArea, chordStripArea;
+    juce::Rectangle<int> titleArea, barNumberArea, chordStripArea;
     int totalSteps = 64;
     int selectedChord = -1;
 

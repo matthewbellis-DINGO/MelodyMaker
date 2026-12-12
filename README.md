@@ -18,4 +18,4 @@ The built plugin is copied to `..\VST3\Melody Maker.vst3`.
 
 ## Status
 
-Stage 6 of 10: separate lanes, and a chord editor (click any chord to change it, add or remove chords). Stage 5: chord progressions from real pop and dance patterns, plus a melody, each dragged into the DAW as its own MIDI clip (with a separate bass clip).
+Stage 6b of 10: smarter chords. Suggestions come from a library of named progressions (shown with their numerals, like "vi-IV-I-V | Minor start"), with a Style setting (Pop, House, Deep house, Trance), a Loop length (1, 2, 4 or 8 chords) and a Soul colour switch. Stage 6: separate lanes, and a chord editor (click any chord to change it, add or remove chords). Stage 5: chord progressions from real pop and dance patterns, plus a melody, each dragged into the DAW as its own MIDI clip (with a separate bass clip).

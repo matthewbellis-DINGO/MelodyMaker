@@ -25,9 +25,18 @@ namespace Engine
         int key = 0;            // 0 = C ... 11 = B
         int scaleChoice = 0;    // 0 = From mood, then the scales in Params::scaleChoices
         int mood = 0;           // 0 = Euphoric, 1 = Dark, 2 = Dreamy
-        float busyness = 0.5f;  // 0 to 1
+        float busyness = 0.5f;  // 0 to 1 (melody only)
+        int style = 1;          // 0 = Pop, 1 = House, 2 = Deep house, 3 = Trance (chords only)
+        int loopLength = 4;     // chords before the progression repeats: 1, 2, 4 or 8 (chords only)
+        bool soul = false;      // Soul colour: 7ths and 9ths on every chord (chords only)
 
         bool operator== (const Settings&) const = default;
+
+        // Just the settings the melody uses, for the "settings changed" hint
+        bool sameForMelody (const Settings& other) const
+        {
+            return bars == other.bars && key == other.key && scaleChoice == other.scaleChoice && mood == other.mood && busyness == other.busyness;
+        }
     };
 
     struct Melody

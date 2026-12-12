@@ -23,6 +23,8 @@ PluginEditor::PluginEditor (PluginProcessor& p)
     setUpLabel (keyLabel, "Key");
     setUpLabel (scaleLabel, "Scale");
     setUpLabel (moodLabel, "Mood");
+    setUpLabel (styleLabel, "Style");
+    setUpLabel (loopLabel, "Loop");
     setUpLabel (octaveLabel, "Octave");
     setUpLabel (busynessLabel, "Busyness");
 
@@ -30,13 +32,17 @@ PluginEditor::PluginEditor (PluginProcessor& p)
     setUpChoice (keyBox, Params::key, keyAttachment);
     setUpChoice (scaleBox, Params::scale, scaleAttachment);
     setUpChoice (moodBox, Params::mood, moodAttachment);
+    setUpChoice (styleBox, Params::style, styleAttachment);
+    setUpChoice (loopBox, Params::loopLength, loopAttachment);
     setUpChoice (octaveBox, Params::octave, octaveAttachment);
 
-    busynessSlider.setTextBoxStyle (juce::Slider::TextBoxRight, false, 56, 24);
+    busynessSlider.setTextBoxStyle (juce::Slider::TextBoxRight, false, 48, 24);
     busynessSlider.setTooltip ("How many notes the melody has");
     addAndMakeVisible (busynessSlider);
     busynessAttachment = std::make_unique<SliderAttachment> (processorRef.apvts, Params::busyness, busynessSlider);
     octaveBox.setTooltip ("Moves the melody up or down without rewriting it");
+    styleBox.setTooltip ("Which progressions are likely, and how the chords sound");
+    loopBox.setTooltip ("How many chords play before the progression repeats");
 
     styleButton (newChordsButton, chordAccent);
     newChordsButton.setTooltip ("Write a new chord progression with the settings above");
@@ -53,6 +59,16 @@ PluginEditor::PluginEditor (PluginProcessor& p)
         selectChord (0);
     };
     addAndMakeVisible (startBlankButton);
+
+    // Soul colour: a switch, saved with the project like the other settings
+    soulButton.setClickingTogglesState (true);
+    soulButton.setColour (juce::TextButton::buttonColourId, panel);
+    soulButton.setColour (juce::TextButton::buttonOnColourId, chordAccent.darker (0.4f));
+    soulButton.setColour (juce::TextButton::textColourOffId, juce::Colours::white.withAlpha (0.6f));
+    soulButton.setColour (juce::TextButton::textColourOnId, juce::Colours::white);
+    soulButton.setTooltip ("Turns chords into major 7ths and minor 7ths with 9ths, the R&B trick for richer chords. Press New chords to hear it");
+    addAndMakeVisible (soulButton);
+    soulAttachment = std::make_unique<ButtonAttachment> (processorRef.apvts, Params::soul, soulButton);
 
     styleButton (newMelodyButton, accent);
     newMelodyButton.setTooltip ("Write a new melody with the settings above");
@@ -290,8 +306,9 @@ void PluginEditor::timerCallback()
     const auto current = processorRef.currentSettings();
     const auto& cs = shownChords.settings;
     const bool chordsChanged = ! shownChords.isEmpty() && ! shownChords.edited
-                            && (cs.bars != current.bars || cs.key != current.key || cs.scaleChoice != current.scaleChoice || cs.mood != current.mood);
-    const bool melodyChanged = ! shownMelody.isEmpty() && ! (current == shownMelody.settings);
+                            && (cs.bars != current.bars || cs.key != current.key || cs.scaleChoice != current.scaleChoice || cs.mood != current.mood
+                                || cs.style != current.style || cs.loopLength != current.loopLength || cs.soul != current.soul);
+    const bool melodyChanged = ! shownMelody.isEmpty() && ! current.sameForMelody (shownMelody.settings);
 
     juce::String hint;
     if (chordsChanged && melodyChanged)
@@ -349,7 +366,7 @@ void PluginEditor::paint (juce::Graphics& g)
 
     g.setColour (juce::Colours::white.withAlpha (0.6f));
     g.setFont (juce::Font (juce::FontOptions (15.0f)));
-    g.drawText (juce::String ("v") + VERSION + " - stage 6: lanes and chord editor", header, juce::Justification::centredLeft, false);
+    g.drawText (juce::String ("v") + VERSION + " - stage 6b: smarter chords", header, juce::Justification::centredLeft, false);
 }
 
 void PluginEditor::resized()
@@ -361,12 +378,12 @@ void PluginEditor::resized()
 
     // One row of settings: a label above each one
     auto row = area.removeFromTop (52);
-    const int gap = 12;
-    const int widths[] = { 70, 70, 170, 110, 70 };
-    juce::Label* labels[] = { &barsLabel, &keyLabel, &scaleLabel, &moodLabel, &octaveLabel };
-    juce::ComboBox* boxes[] = { &barsBox, &keyBox, &scaleBox, &moodBox, &octaveBox };
+    const int gap = 10;
+    const int widths[] = { 64, 64, 150, 100, 116, 60, 64 };
+    juce::Label* labels[] = { &barsLabel, &keyLabel, &scaleLabel, &moodLabel, &styleLabel, &loopLabel, &octaveLabel };
+    juce::ComboBox* boxes[] = { &barsBox, &keyBox, &scaleBox, &moodBox, &styleBox, &loopBox, &octaveBox };
 
-    for (int i = 0; i < 5; ++i)
+    for (int i = 0; i < 7; ++i)
     {
         auto column = row.removeFromLeft (widths[i]);
         labels[i]->setBounds (column.removeFromTop (22));
@@ -384,6 +401,8 @@ void PluginEditor::resized()
     actions.removeFromLeft (6);
     startBlankButton.setBounds (actions.removeFromLeft (100));
     actions.removeFromLeft (6);
+    soulButton.setBounds (actions.removeFromLeft (104));
+    actions.removeFromLeft (12);
     newMelodyButton.setBounds (actions.removeFromLeft (110));
     actions.removeFromLeft (12);
     nameEditor.setBounds (actions);

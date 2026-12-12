@@ -4,51 +4,25 @@ namespace Chords
 {
     namespace
     {
-        using Pattern = std::vector<int>; // scale degrees, 1 = the root chord
-
-        // Real progressions from pop and dance music, by scale family
-        const std::vector<Pattern> majorPatterns {
-            { 1, 5, 6, 4 }, // I  V  vi IV
-            { 6, 4, 1, 5 }, // vi IV I  V
-            { 1, 6, 4, 5 }, // I  vi IV V
-            { 4, 1, 5, 6 }, // IV I  V  vi
-            { 1, 4, 6, 5 }, // I  IV vi V
-            { 4, 5, 3, 6 }, // IV V  iii vi
-            { 1, 4, 1, 5 }, // I  IV I  V
-            { 1, 3, 4, 5 }, // I  iii IV V
-        };
-
-        const std::vector<Pattern> minorPatterns {
-            { 1, 6, 3, 7 }, // i  VI III VII
-            { 1, 7, 6, 7 }, // i  VII VI VII
-            { 1, 6, 7, 1 }, // i  VI VII i
-            { 1, 4, 6, 5 }, // i  iv VI v
-            { 6, 7, 1, 1 }, // VI VII i i
-            { 1, 4, 7, 3 }, // i  iv VII III
-            { 1, 3, 7, 4 }, // i  III VII iv
-            { 4, 6, 1, 7 }, // iv VI i  VII
-        };
-
-        // Progressions that show off each mode's colour (used most by Dreamy)
-        const std::vector<Pattern>& modePatterns (int parent)
+        int pitchClass (int pitch)
         {
-            static const std::vector<Pattern> none {};
-            static const std::vector<Pattern> lydian { { 1, 2, 1, 2 }, { 1, 2, 6, 5 }, { 1, 2, 3, 2 } };
-            static const std::vector<Pattern> mixolydian { { 1, 7, 4, 1 }, { 1, 7, 4, 4 }, { 4, 7, 1, 1 } };
-            static const std::vector<Pattern> dorian { { 1, 4, 1, 4 }, { 1, 7, 4, 1 }, { 1, 4, 3, 7 } };
-            static const std::vector<Pattern> phrygian { { 1, 2, 1, 2 }, { 1, 2, 7, 1 }, { 1, 6, 2, 1 } };
-            static const std::vector<Pattern> harmonicMinor { { 1, 4, 5, 1 }, { 1, 6, 4, 5 }, { 6, 4, 5, 1 } };
-
-            switch (parent)
-            {
-                case 3: return lydian;
-                case 4: return mixolydian;
-                case 8: return dorian;
-                case 9: return phrygian;
-                case 7: return harmonicMinor;
-                default: return none;
-            }
+            return ((pitch % 12) + 12) % 12;
         }
+
+        double average (const std::vector<int>& notes)
+        {
+            double sum = 0.0;
+            for (int n : notes)
+                sum += n;
+            return notes.empty() ? 60.0 : sum / (double) notes.size();
+        }
+
+        // Symbols, spelled as UTF-8 bytes so the source stays plain ASCII
+        juce::String flatSign() { return juce::String::fromUTF8 ("\xe2\x99\xad"); }
+        juce::String enDash() { return juce::String::fromUTF8 ("\xe2\x80\x93"); }
+        juce::String middleDot() { return juce::String::fromUTF8 ("\xc2\xb7"); }
+        juce::String ellipsis() { return juce::String::fromUTF8 ("\xe2\x80\xa6"); }
+        juce::String degreeSign() { return juce::String::fromUTF8 ("\xc2\xb0"); }
 
         int parentIndex (int scale)
         {
@@ -69,68 +43,481 @@ namespace Chords
             return scale[(size_t) (degree % 7)] + 12 * (degree / 7);
         }
 
-        struct DiatonicChord
+        bool inScale (const std::vector<int>& scale, int semitonesAboveKey)
         {
-            int rootOffset = 0; // semitones above the key
-            Quality quality = Quality::major;
-            bool hasMinor7 = false, hasMajor7 = false, hasNinth = false, hasFourth = false, hasSecond = false;
-        };
-
-        DiatonicChord diatonicChord (const std::vector<int>& scale, int degree)
-        {
-            const int d = degree - 1;
-            DiatonicChord c;
-            c.rootOffset = degreeOffset (scale, d);
-            const int third = degreeOffset (scale, d + 2) - c.rootOffset;
-            const int fifth = degreeOffset (scale, d + 4) - c.rootOffset;
-            const int seventh = degreeOffset (scale, d + 6) - c.rootOffset;
-            const int ninth = degreeOffset (scale, d + 8) - c.rootOffset;
-            const int fourth = degreeOffset (scale, d + 3) - c.rootOffset;
-            const int second = degreeOffset (scale, d + 1) - c.rootOffset;
-
-            if (third == 4 && fifth == 7)
-                c.quality = Quality::major;
-            else if (third == 3 && fifth == 7)
-                c.quality = Quality::minor;
-            else if (third == 3 && fifth == 6)
-                c.quality = Quality::diminished;
-            else
-                c.quality = Quality::augmented;
-
-            c.hasMinor7 = seventh == 10;
-            c.hasMajor7 = seventh == 11;
-            c.hasNinth = ninth == 14;
-            c.hasFourth = fourth == 5;
-            c.hasSecond = second == 2;
-            return c;
+            return std::find (scale.begin(), scale.end(), pitchClass (semitonesAboveKey)) != scale.end();
         }
 
-        bool patternWorks (const std::vector<int>& scale, const Pattern& pattern)
+        std::vector<int> triad (Quality q)
         {
-            // Suggestions stick to major and minor chords
-            for (int degree : pattern)
+            switch (q)
             {
-                const auto q = diatonicChord (scale, degree).quality;
-                if (q != Quality::major && q != Quality::minor)
-                    return false;
+                case Quality::minor: return { 0, 3, 7 };
+                case Quality::diminished: return { 0, 3, 6 };
+                case Quality::augmented: return { 0, 4, 8 };
+                case Quality::sus2: return { 0, 2, 7 };
+                case Quality::sus4: return { 0, 5, 7 };
+                case Quality::major: break;
             }
+            return { 0, 4, 7 };
+        }
+
+        Quality diatonicQuality (const std::vector<int>& scale, int degree)
+        {
+            const int d = degree - 1;
+            const int root = degreeOffset (scale, d);
+            const int third = degreeOffset (scale, d + 2) - root;
+            const int fifth = degreeOffset (scale, d + 4) - root;
+
+            if (third == 4 && fifth == 7)
+                return Quality::major;
+            if (third == 3 && fifth == 7)
+                return Quality::minor;
+            if (third == 3 && fifth == 6)
+                return Quality::diminished;
+            return Quality::augmented;
+        }
+
+        //==============================================================================
+        // The progression library: real progressions from the plan's Chord research tab
+        // (Hooktheory, de Clercq and Temperley, dance music guides), plus each mode's
+        // signature ones. Numerals are relative to the key: upper case = major,
+        // lower case = minor, b = flat. "7" and "maj7" ask for that 7th.
+        struct Entry
+        {
+            const char* name;
+            const char* chords;
+            const char* feel;
+            bool minorKey;
+            std::array<float, 3> moods;  // how likely for Euphoric, Dark, Dreamy
+            std::array<float, 4> styles; // how likely for Pop, House, Deep house, Trance
+            bool sameShape = false;      // chord memory: every chord the first one's shape
+        };
+
+        const std::vector<Entry>& entries()
+        {
+            static const std::vector<Entry> list {
+                // Major keys, four chords
+                { "Four chords", "I V vi IV", "Uplifting, familiar", false, { 3, 1, 1 }, { 3, 3, 1, 2 } },
+                { "Four chords, from IV", "IV I V vi", "Hopeful, lifting", false, { 3, 1, 1 }, { 2, 3, 1, 2 } },
+                { "Minor start", "vi IV I V", "Wistful, emotional", false, { 1, 3, 2 }, { 3, 1, 1, 3 } },
+                { "Minor start, home ending", "vi IV V I", "Wistful, then home", false, { 1, 3, 1 }, { 1, 3, 1, 3 } },
+                { "50s", "I vi IV V", "Nostalgic", false, { 2, 1, 2 }, { 3, 1, 1, 1 } },
+                { "Royal road", "IVmaj7 V7 iii7 vi", "Bittersweet, lush", false, { 1, 2, 3 }, { 2, 1, 3, 1 } },
+                { "Mixolydian rock", "I bVII IV I", "Swagger", false, { 3, 1, 1 }, { 2, 2, 1, 1 } },
+                { "Mixolydian rock", "I bVII IV IV", "Swagger", false, { 2, 1, 1 }, { 1, 2, 1, 1 } },
+                { "Mixolydian rock", "IV bVII I I", "Swagger", false, { 2, 1, 2 }, { 1, 2, 1, 1 } },
+                { "Mario cadence", "bVI bVII I I", "Triumphant", false, { 3, 0, 1 }, { 2, 2, 0, 3 } },
+                { "Minor iv", "I IV iv I", "Sad, tender", false, { 0, 3, 2 }, { 3, 1, 2, 1 } },
+                { "ii\xe2\x80\x93V\xe2\x80\x93I", "ii7 V7 Imaj7 Imaj7", "Smooth, jazzy", false, { 1, 1, 3 }, { 1, 2, 3, 0 } },
+                { "Creep", "I III IV iv", "Yearning", false, { 0, 3, 2 }, { 2, 0, 1, 1 } },
+                { "Three chords", "I IV V IV", "Broad, bright", false, { 3, 0, 1 }, { 3, 3, 0, 2 } },
+                { "Progressive house", "I VI IV V", "Big, lifting", false, { 3, 1, 1 }, { 1, 3, 1, 3 } },
+                { "Circle turnaround", "III vi ii V", "Moody, rolling", false, { 1, 2, 3 }, { 1, 2, 3, 0 } },
+                { "Lydian float", "I II vi V", "Floating, bright", false, { 2, 0, 3 }, { 1, 1, 2, 1 } },
+                { "Lydian float", "I II iii II", "Floating, bright", false, { 1, 0, 3 }, { 1, 1, 2, 1 } },
+
+                // Major keys, two chords and one
+                { "Two-chord rock", "I IV", "Easy, bouncy", false, { 2, 0, 2 }, { 2, 3, 2, 1 } },
+                { "Two-chord rock", "vi IV", "Bittersweet, rolling", false, { 1, 3, 2 }, { 2, 2, 2, 2 } },
+                { "Two-chord rock", "I bVII", "Swagger", false, { 2, 1, 1 }, { 1, 3, 1, 1 } },
+                { "Two-chord rock", "I ii", "Smooth, laid back", false, { 1, 0, 3 }, { 1, 1, 3, 0 } },
+                { "Two-chord rock", "I V", "Bright, open", false, { 2, 0, 1 }, { 2, 2, 1, 2 } },
+                { "Lydian float", "I II", "Floating, bright", false, { 2, 0, 3 }, { 1, 1, 2, 1 } },
+                { "One-chord vamp", "I", "Hypnotic", false, { 1, 1, 1 }, { 1, 1, 1, 1 } },
+
+                // Minor keys, four chords
+                { "Epic minor", "i bVI bIII bVII", "Emotional, powerful", true, { 2, 3, 1 }, { 2, 2, 1, 3 } },
+                { "Aeolian shuttle", "i bVII bVI bVII", "Driving, loops forever", true, { 1, 3, 1 }, { 1, 2, 1, 3 } },
+                { "Andalusian cadence", "i bVII bVI V", "Dramatic, Spanish", true, { 0, 3, 1 }, { 2, 1, 1, 2 } },
+                { "Minor rise", "i bVI bVII i", "Rising, resolved", true, { 2, 2, 1 }, { 1, 2, 1, 3 } },
+                { "Mario cadence, minor", "bVI bVII i i", "Heroic", true, { 3, 1, 0 }, { 1, 2, 0, 3 } },
+                { "Minor cadence", "i iv V i", "Dark, resolved", true, { 0, 3, 1 }, { 2, 1, 1, 2 } },
+                { "Minor cadence", "i bVI iv V", "Dark, pulling", true, { 0, 3, 1 }, { 2, 1, 1, 2 } },
+                { "Minor cadence", "bVI iv V i", "Dark, resolved", true, { 0, 3, 1 }, { 1, 1, 1, 2 } },
+                { "Chord memory", "i iv v bvii", "Deep, hypnotic", true, { 0, 1, 2 }, { 0, 1, 3, 0 }, true },
+                { "Dorian groove", "i bVII IV i", "Funky, hopeful", true, { 1, 1, 3 }, { 1, 3, 3, 1 } },
+                { "Dorian groove", "i IV bIII bVII", "Funky, hopeful", true, { 1, 1, 3 }, { 1, 2, 3, 1 } },
+                { "Phrygian edge", "i bII bvii i", "Tense, exotic", true, { 0, 3, 1 }, { 1, 1, 1, 2 } },
+                { "Phrygian edge", "i bVI bII i", "Tense, exotic", true, { 0, 3, 1 }, { 1, 1, 1, 2 } },
+
+                // Minor keys, two chords and one
+                { "Minor vamp", "i iv", "Deep, smoky", true, { 0, 2, 3 }, { 1, 2, 3, 1 } },
+                { "Minor rock", "i bVII", "Driving", true, { 1, 2, 1 }, { 1, 2, 2, 2 } },
+                { "Minor sway", "i bVI", "Brooding", true, { 1, 3, 2 }, { 1, 1, 2, 3 } },
+                { "Dorian groove", "i IV", "Funky, hopeful", true, { 1, 1, 3 }, { 1, 3, 3, 1 } },
+                { "Phrygian edge", "i bII", "Tense, exotic", true, { 0, 3, 1 }, { 1, 1, 1, 2 } },
+                { "Chord memory", "i iv", "Deep, hypnotic", true, { 0, 1, 2 }, { 0, 1, 3, 0 }, true },
+                { "One-chord vamp", "i", "Hypnotic", true, { 1, 1, 1 }, { 1, 1, 1, 1 } },
+            };
+            return list;
+        }
+
+        // One chord of a pattern: where its root sits above the key, and its type
+        struct Slot
+        {
+            int offset = 0; // semitones above the key, 0 to 11
+            Quality quality = Quality::major;
+            Seventh seventh = Seventh::none; // asked for by the pattern ("V7", "IVmaj7")
+
+            bool operator== (const Slot& other) const { return offset == other.offset && quality == other.quality; }
+        };
+
+        std::vector<Slot> parse (const juce::String& numerals)
+        {
+            static const char* romans[] = { "VII", "III", "VI", "IV", "II", "V", "I" };
+            static const int degrees[] = { 7, 3, 6, 4, 2, 5, 1 };
+            static const int majorScale[] = { 0, 2, 4, 5, 7, 9, 11 };
+
+            std::vector<Slot> slots;
+            for (auto token : juce::StringArray::fromTokens (numerals, " ", {}))
+            {
+                if (token.isEmpty())
+                    continue;
+
+                int accidental = 0;
+                if (token.startsWithChar ('b'))
+                    accidental = -1;
+                else if (token.startsWithChar ('#'))
+                    accidental = 1;
+                if (accidental != 0)
+                    token = token.substring (1);
+
+                int degree = 1, romanLength = 1;
+                for (int i = 0; i < 7; ++i)
+                    if (token.startsWithIgnoreCase (romans[i]))
+                    {
+                        degree = degrees[i];
+                        romanLength = (int) strlen (romans[i]);
+                        break;
+                    }
+
+                Slot slot;
+                slot.offset = pitchClass (majorScale[degree - 1] + accidental);
+                slot.quality = juce::CharacterFunctions::isUpperCase (token[0]) ? Quality::major : Quality::minor;
+
+                const auto rest = token.substring (romanLength);
+                if (rest.startsWith ("dim"))
+                    slot.quality = Quality::diminished;
+                if (rest.contains ("maj7"))
+                    slot.seventh = Seventh::major7;
+                else if (rest.contains ("7"))
+                    slot.seventh = Seventh::minor7;
+
+                slots.push_back (slot);
+            }
+            return slots;
+        }
+
+        bool slotInScale (const std::vector<int>& scale, const Slot& slot)
+        {
+            for (int tone : triad (slot.quality))
+                if (! inScale (scale, slot.offset + tone))
+                    return false;
             return true;
         }
 
-        double average (const std::vector<int>& notes)
+        // The plain major and natural minor scales borrow; the modes keep their own colour
+        bool isPlainParent (int parent) { return parent == 1 || parent == 5; }
+
+        // Borrowed chords songs commonly use (de Clercq and Temperley): bVII, bVI, iv, bIII
+        // in a major key, plus III and VI (Creep, progressive house). In a minor key, a major V.
+        bool borrowAllowed (bool minorKey, const Slot& slot)
         {
-            double sum = 0.0;
-            for (int n : notes)
-                sum += n;
-            return notes.empty() ? 60.0 : sum / (double) notes.size();
+            using Q = Quality;
+            if (minorKey)
+                return slot == Slot { 7, Q::major };
+
+            static const Slot allowed[] = { { 10, Q::major }, { 8, Q::major }, { 5, Q::minor }, { 3, Q::major }, { 4, Q::major }, { 9, Q::major } };
+            for (const auto& a : allowed)
+                if (slot == a)
+                    return true;
+            return false;
         }
 
-        int pitchClass (int pitch)
+        bool slotFits (const std::vector<int>& scale, int parent, bool minorKey, const Slot& slot)
         {
-            return ((pitch % 12) + 12) % 12;
+            return slotInScale (scale, slot) || (isPlainParent (parent) && borrowAllowed (minorKey, slot));
+        }
+
+        bool entryFits (const Entry& entry, const std::vector<Slot>& slots, int parent, bool minorKey)
+        {
+            if (entry.minorKey != minorKey)
+                return false;
+            if (entry.sameShape)
+                return parent == 5; // chromatic by design, so only over the plain minor scale
+
+            const auto& scale = Engine::scaleIntervals (parent);
+            for (const auto& slot : slots)
+                if (! slotFits (scale, parent, minorKey, slot))
+                    return false;
+            return true;
+        }
+
+        // Roughly how often songs make a move, from the research: out of I, most often to IV,
+        // then V, then bVII. Into I, most often from IV, then V. Roots most often move by a
+        // 4th. After iii comes vi or IV 93% of the time.
+        float moveWeight (const Slot& from, const Slot& to)
+        {
+            if (from == to)
+                return 0.3f;
+
+            float weight = 1.0f;
+            const int motion = pitchClass (to.offset - from.offset);
+            if (motion == 5 || motion == 7)
+                weight *= 1.6f;
+            if (from.offset == 0)
+                weight *= to.offset == 5 ? 1.8f : to.offset == 7 ? 1.5f : to.offset == 10 ? 1.3f : 1.0f;
+            if (to.offset == 0)
+                weight *= from.offset == 5 ? 1.8f : from.offset == 7 ? 1.5f : from.offset == 10 ? 1.2f : 1.0f;
+            if (from.offset == 4 && from.quality == Quality::minor)
+                weight *= (to.offset == 9 || to.offset == 5) ? 2.5f : 0.3f;
+            return weight;
+        }
+
+        // Safe swaps: chords that do the same job. Major: I and vi, IV and ii, V and bVII.
+        // Minor, the same jobs: i and bIII, iv and bVI, bVII and v.
+        std::vector<Slot> safeSwaps (bool minorKey, const Slot& slot)
+        {
+            using Q = Quality;
+            using Pairs = std::array<std::pair<Slot, Slot>, 3>;
+            static const Pairs majorPairs { { { { 0, Q::major }, { 9, Q::minor } }, { { 5, Q::major }, { 2, Q::minor } }, { { 7, Q::major }, { 10, Q::major } } } };
+            static const Pairs minorPairs { { { { 0, Q::minor }, { 3, Q::major } }, { { 5, Q::minor }, { 8, Q::major } }, { { 10, Q::major }, { 7, Q::minor } } } };
+
+            std::vector<Slot> result;
+            for (const auto& [a, b] : minorKey ? minorPairs : majorPairs)
+            {
+                if (slot == a)
+                    result.push_back (b);
+                else if (slot == b)
+                    result.push_back (a);
+            }
+            return result;
+        }
+
+        template <typename Option>
+        const Option* pickWeighted (const std::vector<Option>& options, juce::Random& rng)
+        {
+            float total = 0.0f;
+            for (const auto& option : options)
+                total += option.weight;
+            if (options.empty() || total <= 0.0f)
+                return options.empty() ? nullptr : &options[(size_t) rng.nextInt ((int) options.size())];
+
+            float r = rng.nextFloat() * total;
+            for (const auto& option : options)
+            {
+                r -= option.weight;
+                if (r <= 0.0f)
+                    return &option;
+            }
+            return &options.back();
+        }
+
+        juce::String slotNumeral (const Slot& slot)
+        {
+            Chord chord;
+            chord.root = slot.offset;
+            chord.quality = slot.quality;
+            return numeral (chord, 0);
+        }
+
+        // Swaps one chord (between positions from and to) for one that does the same job,
+        // weighted by how natural its moves in and out are. Never the first chord, which
+        // gives the progression its identity, and never into a repeat of a neighbour.
+        // Returns what changed, e.g. "V swapped for bVII", or nothing.
+        juce::String swapOne (std::vector<Slot>& loop, int from, int to, bool minorKey, int parent, juce::Random& rng)
+        {
+            struct Option
+            {
+                int index;
+                Slot slot;
+                float weight;
+            };
+
+            const auto& scale = Engine::scaleIntervals (parent);
+            const int n = (int) loop.size();
+            std::vector<Option> options;
+
+            for (int i = juce::jmax (1, from); i < juce::jmin (to, n); ++i)
+                for (const auto& candidate : safeSwaps (minorKey, loop[(size_t) i]))
+                {
+                    const auto& previous = loop[(size_t) ((i + n - 1) % n)];
+                    const auto& next = loop[(size_t) ((i + 1) % n)];
+                    if (! slotFits (scale, parent, minorKey, candidate) || candidate == previous || candidate == next)
+                        continue;
+                    options.push_back ({ i, candidate, moveWeight (previous, candidate) * moveWeight (candidate, next) });
+                }
+
+            const auto* choice = pickWeighted (options, rng);
+            if (choice == nullptr)
+                return {};
+
+            const auto old = loop[(size_t) choice->index];
+            loop[(size_t) choice->index] = choice->slot;
+            return slotNumeral (old) + " swapped for " + slotNumeral (choice->slot);
+        }
+
+        // Dark leans on minor chords even in a major key: borrow iv for IV, or bVI for V
+        juce::String darken (std::vector<Slot>& loop)
+        {
+            using Q = Quality;
+            for (const auto& [from, to] : { std::pair<Slot, Slot> { { 5, Q::major }, { 5, Q::minor } }, std::pair<Slot, Slot> { { 7, Q::major }, { 8, Q::major } } })
+                for (int i = (int) loop.size() - 1; i >= 1; --i)
+                    if (loop[(size_t) i] == from)
+                    {
+                        loop[(size_t) i] = to;
+                        return slotNumeral (from) + " swapped for " + slotNumeral (to);
+                    }
+            return {};
+        }
+
+        // The endings songs use most, leading back to the home chord: IV-V-I, V-IV-I,
+        // bVII-IV-I (and in minor: bVI-bVII-i, iv-V-i, bVII-iv-i)
+        juce::String addEnding (std::vector<Slot>& loop, bool minorKey, int parent, juce::Random& rng)
+        {
+            using Q = Quality;
+            struct Option
+            {
+                Slot a, b;
+                float weight;
+            };
+
+            const std::vector<Option> all = minorKey
+                ? std::vector<Option> { { { 8, Q::major }, { 10, Q::major }, 3.0f }, { { 5, Q::minor }, { 7, Q::major }, 2.0f }, { { 10, Q::major }, { 5, Q::minor }, 1.0f } }
+                : std::vector<Option> { { { 5, Q::major }, { 7, Q::major }, 3.0f }, { { 7, Q::major }, { 5, Q::major }, 2.0f }, { { 10, Q::major }, { 5, Q::major }, 1.5f } };
+
+            const auto& scale = Engine::scaleIntervals (parent);
+            const size_t n = loop.size();
+            std::vector<Option> options;
+            for (const auto& option : all)
+                if (slotFits (scale, parent, minorKey, option.a) && slotFits (scale, parent, minorKey, option.b)
+                    && ! (loop[n - 2] == option.a && loop[n - 1] == option.b) && ! (loop[n - 3] == option.a))
+                    options.push_back (option);
+
+            const auto* choice = pickWeighted (options, rng);
+            if (choice == nullptr)
+                return {};
+
+            loop[n - 2] = choice->a;
+            loop[n - 1] = choice->b;
+            return "second time round ends " + slotNumeral (choice->a) + enDash() + slotNumeral (choice->b);
+        }
+
+        // Last resort for second time round, in modes with few swaps: change a chord near
+        // the end to one that leads home (V, IV, bVII...) and fits the scale
+        juce::String changeNearEnd (std::vector<Slot>& loop, bool minorKey, int parent)
+        {
+            using Q = Quality;
+            const std::vector<Slot> leadsHome = minorKey
+                ? std::vector<Slot> { { 7, Q::major }, { 10, Q::major }, { 5, Q::minor }, { 7, Q::minor }, { 8, Q::major } }
+                : std::vector<Slot> { { 7, Q::major }, { 5, Q::major }, { 10, Q::major }, { 2, Q::minor }, { 9, Q::minor } };
+
+            const auto& scale = Engine::scaleIntervals (parent);
+            const int n = (int) loop.size();
+            for (int i = n - 1; i >= n - 3; --i)
+                for (const auto& candidate : leadsHome)
+                {
+                    const auto& previous = loop[(size_t) (i - 1)];
+                    const auto& next = loop[(size_t) ((i + 1) % n)];
+                    if (candidate == loop[(size_t) i] || candidate == previous || candidate == next || ! slotFits (scale, parent, minorKey, candidate))
+                        continue;
+
+                    const auto old = loop[(size_t) i];
+                    loop[(size_t) i] = candidate;
+                    return slotNumeral (old) + " changed to " + slotNumeral (candidate);
+                }
+            return {};
+        }
+
+        //==============================================================================
+        // How the chords sound: chances of a 7th, a 9th on top of a 7th, an add9, and a sus,
+        // set by Style, then Mood, then Soul colour
+        struct Colour
+        {
+            float seventh = 0.0f, ninth = 0.0f, add9 = 0.0f, sus = 0.0f;
+            bool spread = false;
+        };
+
+        Colour colourFor (const Engine::Settings& settings)
+        {
+            Colour c;
+            switch (juce::jlimit (0, 3, settings.style))
+            {
+                case 0: c = { 0.0f, 0.0f, 0.15f, 0.15f, false }; break; // Pop: triads, the odd add9 or sus
+                case 1: c = { 0.0f, 0.0f, 0.4f, 0.1f, false }; break;   // House: bright triads and add9s
+                case 2: c = { 1.0f, 0.6f, 0.0f, 0.0f, false }; break;   // Deep house: m7, m9, maj7
+                default: c = { 0.0f, 0.0f, 0.1f, 0.35f, true }; break;  // Trance: big triads and sus, spread wide
+            }
+
+            switch (juce::jlimit (0, 2, settings.mood))
+            {
+                case 0: // Euphoric: brighter
+                    c.add9 += 0.15f;
+                    c.sus += 0.05f;
+                    break;
+                case 1: // Dark: plainer, the odd 7th
+                    if (settings.style != 2)
+                        c.seventh = 0.25f;
+                    c.ninth *= 0.6f;
+                    c.add9 *= 0.5f;
+                    c.sus *= 0.5f;
+                    break;
+                default: // Dreamy: 7ths, often 9ths
+                    c.seventh = 1.0f;
+                    c.ninth = juce::jmax (c.ninth, 0.5f);
+                    c.sus *= 0.5f;
+                    break;
+            }
+
+            if (settings.soul) // the R&B trick: major 7ths and minor 7ths with 9ths
+            {
+                c.seventh = 1.0f;
+                c.ninth = 1.0f;
+                c.add9 = 0.0f;
+                c.sus = 0.0f;
+            }
+            return c;
+        }
+
+        // Adds colour notes, only ever from the scale, so borrowed chords stay clean
+        void colourChord (Chord& chord, const Slot& slot, const Colour& colour, const std::vector<int>& scale, bool isFirst, juce::Random& rng)
+        {
+            const auto has = [&] (int semitonesAboveRoot) { return inScale (scale, slot.offset + semitonesAboveRoot); };
+            const float susRoll = rng.nextFloat(), seventhRoll = rng.nextFloat(), ninthRoll = rng.nextFloat();
+
+            // A 7th the pattern asks for ("V7", "IVmaj7")
+            if (slot.seventh == Seventh::major7 && has (11))
+                chord.seventh = Seventh::major7;
+            else if (slot.seventh == Seventh::minor7 && has (10))
+                chord.seventh = Seventh::minor7;
+
+            // Sus chords hang, so never on the home chord, which is where things land
+            if (chord.quality == Quality::major && chord.seventh == Seventh::none && ! isFirst && slot.offset != 0 && susRoll < colour.sus)
+            {
+                if (has (5))
+                    chord.quality = Quality::sus4;
+                else if (has (2))
+                    chord.quality = Quality::sus2;
+                if (chord.quality != Quality::major)
+                    return;
+            }
+
+            if (chord.seventh == Seventh::none && seventhRoll < colour.seventh)
+            {
+                if (chord.quality == Quality::major)
+                    chord.seventh = has (11) ? Seventh::major7 : has (10) ? Seventh::minor7 : Seventh::none;
+                else if (chord.quality == Quality::minor && has (10))
+                    chord.seventh = Seventh::minor7;
+            }
+
+            const float ninthChance = chord.seventh != Seventh::none ? colour.ninth : colour.add9;
+            if (ninthRoll < ninthChance && has (2))
+                chord.upper = Upper::ninth;
         }
     }
 
+    //==============================================================================
     bool Chord::sameHarmony (const Chord& other) const
     {
         return root == other.root && quality == other.quality && seventh == other.seventh && upper == other.upper;
@@ -138,16 +525,7 @@ namespace Chords
 
     std::vector<int> intervals (const Chord& c)
     {
-        std::vector<int> result;
-        switch (c.quality)
-        {
-            case Quality::major: result = { 0, 4, 7 }; break;
-            case Quality::minor: result = { 0, 3, 7 }; break;
-            case Quality::diminished: result = { 0, 3, 6 }; break;
-            case Quality::augmented: result = { 0, 4, 8 }; break;
-            case Quality::sus2: result = { 0, 2, 7 }; break;
-            case Quality::sus4: result = { 0, 5, 7 }; break;
-        }
+        auto result = triad (c.quality);
 
         if (c.seventh == Seventh::minor7)
             result.push_back (10);
@@ -171,7 +549,6 @@ namespace Chords
         static const char* noteNames[] = { "C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B" };
         const juce::String root = noteNames[pitchClass (c.root)];
         const juce::String number = c.upper == Upper::ninth ? "9" : c.upper == Upper::eleventh ? "11" : c.upper == Upper::thirteenth ? "13" : "7";
-        const bool isSus = c.quality == Quality::sus2 || c.quality == Quality::sus4;
         const juce::String sus = c.quality == Quality::sus2 ? "sus2" : "sus4";
 
         if (c.seventh == Seventh::none)
@@ -212,13 +589,92 @@ namespace Chords
             case Quality::sus4: return root + number + sus;
             case Quality::major: break;
         }
-        juce::ignoreUnused (isSus);
         return root + number;
     }
 
     const std::vector<int>& parentScale (int scale)
     {
         return Engine::scaleIntervals (parentIndex (scale));
+    }
+
+    juce::String numeral (const Chord& chord, int key)
+    {
+        static const char* romans[] = { "I", "II", "II", "III", "III", "IV", "V", "V", "VI", "VI", "VII", "VII" };
+        static const bool flats[] = { false, true, false, true, false, false, true, false, true, false, true, false };
+
+        const int offset = pitchClass (chord.root - key);
+        juce::String roman (romans[offset]);
+        if (chord.quality == Quality::minor || chord.quality == Quality::diminished)
+            roman = roman.toLowerCase();
+
+        juce::String text = (flats[offset] ? flatSign() : juce::String()) + roman;
+        switch (chord.quality)
+        {
+            case Quality::diminished: text << degreeSign(); break;
+            case Quality::augmented: text << "+"; break;
+            case Quality::sus2:
+            case Quality::sus4: text << "sus"; break;
+            case Quality::major:
+            case Quality::minor: break;
+        }
+        return text;
+    }
+
+    int loopLength (const Progression& progression)
+    {
+        const auto& chords = progression.chords;
+        const int n = (int) chords.size();
+        for (int period = 1; period < n; ++period)
+        {
+            if (n % period != 0)
+                continue;
+
+            bool repeats = true;
+            for (int i = period; i < n && repeats; ++i)
+                repeats = chords[(size_t) i].sameHarmony (chords[(size_t) (i % period)]);
+            if (repeats)
+                return period;
+        }
+        return n;
+    }
+
+    juce::String numerals (const Progression& progression)
+    {
+        const int period = loopLength (progression);
+        const int shown = juce::jmin (period, 8);
+
+        juce::StringArray parts;
+        for (int i = 0; i < shown; ++i)
+            parts.add (numeral (progression.chords[(size_t) i], progression.settings.key));
+
+        auto text = parts.joinIntoString (enDash());
+        if (period > shown)
+            text << enDash() << ellipsis();
+        return text;
+    }
+
+    juce::String describe (const Progression& progression)
+    {
+        if (progression.isEmpty())
+            return {};
+
+        auto text = numerals (progression);
+        if (! progression.edited && progression.patternName.isNotEmpty())
+        {
+            text << " " << middleDot() << " " << progression.patternName;
+            if (progression.variation.isNotEmpty())
+                text << ", " << progression.variation;
+        }
+        return text;
+    }
+
+    bool isBorrowed (const Chord& chord, int key, int scale)
+    {
+        const auto& parent = parentScale (scale);
+        for (int tone : triad (chord.quality))
+            if (! inScale (parent, chord.root - key + tone))
+                return true;
+        return false;
     }
 
     std::vector<int> inversionOrder (const Chord& chord)
@@ -309,15 +765,50 @@ namespace Chords
     void revoice (Progression& progression)
     {
         std::vector<int> previous; // where the last chord sat before its octave and spread
+        const Chord* previousChord = nullptr;
+        const auto shape = progression.sameShape && ! progression.chords.empty() ? intervals (progression.chords.front()) : std::vector<int> {};
+
         for (auto& chord : progression.chords)
         {
-            auto base = voice (chord, previous);
+            std::vector<int> base;
+
+            // Chord memory: the same shape as the chord before, every note moved the same
+            // distance, whichever way keeps it nearest the middle
+            if (! shape.empty() && previousChord != nullptr && chord.inversion < 0
+                && intervals (chord) == shape && intervals (*previousChord) == shape)
+            {
+                const int up = pitchClass (chord.root - previousChord->root);
+                double bestCost = 1.0e9;
+                for (int distance : { up, up - 12 })
+                {
+                    auto moved = previous;
+                    for (auto& pitch : moved)
+                        pitch += distance;
+                    if (moved.front() < 43 || moved.back() > 79)
+                        continue;
+
+                    const double cost = std::abs (distance) + std::abs (average (moved) - 58.0);
+                    if (cost < bestCost)
+                    {
+                        bestCost = cost;
+                        base = moved;
+                    }
+                }
+            }
+
+            if (base.empty())
+                base = voice (chord, previous);
+
             previous = base;
+            previousChord = &chord;
 
             if (chord.spread && base.size() >= 3)
             {
                 base[1] += 12;
                 std::sort (base.begin(), base.end());
+                if (base.back() > 84) // too high once opened out: bring it down an octave
+                    for (auto& pitch : base)
+                        pitch -= 12;
             }
 
             const int shift = 12 * juce::jlimit (-2, 2, chord.octave);
@@ -337,16 +828,15 @@ namespace Chords
         std::vector<DiatonicOption> options;
         for (int degree = 1; degree <= 7; ++degree)
         {
-            const auto d = diatonicChord (parent, degree);
             DiatonicOption option;
-            option.root = pitchClass (key + d.rootOffset);
-            option.quality = d.quality;
+            option.root = pitchClass (key + degreeOffset (parent, degree - 1));
+            option.quality = diatonicQuality (parent, degree);
 
-            switch (d.quality)
+            switch (option.quality)
             {
                 case Quality::major: option.numeral = upper[degree - 1]; break;
                 case Quality::minor: option.numeral = lower[degree - 1]; break;
-                case Quality::diminished: option.numeral = juce::String (lower[degree - 1]) + juce::String::fromUTF8 ("\xc2\xb0"); break;
+                case Quality::diminished: option.numeral = juce::String (lower[degree - 1]) + degreeSign(); break;
                 case Quality::augmented: option.numeral = juce::String (upper[degree - 1]) + "+"; break;
                 case Quality::sus2:
                 case Quality::sus4: option.numeral = upper[degree - 1]; break;
@@ -371,6 +861,23 @@ namespace Chords
         return 36 + pitchClass (chord.root);
     }
 
+    std::vector<LibraryEntry> library()
+    {
+        std::vector<LibraryEntry> result;
+        for (const auto& entry : entries())
+        {
+            LibraryEntry e;
+            e.name = juce::String::fromUTF8 (entry.name);
+            e.numerals = entry.chords;
+            e.feel = entry.feel;
+            e.minorKey = entry.minorKey;
+            e.length = (int) parse (entry.chords).size();
+            e.sameShape = entry.sameShape;
+            result.push_back (e);
+        }
+        return result;
+    }
+
     Progression generate (const Engine::Settings& settings, juce::int64 seed)
     {
         Progression progression;
@@ -381,77 +888,156 @@ namespace Chords
 
         const int parent = parentIndex (progression.scale);
         const auto& scale = Engine::scaleIntervals (parent);
-        const bool isMinorFamily = degreeOffset (scale, 2) == 3;
+        const bool minorKey = degreeOffset (scale, 2) == 3;
+        const int style = juce::jlimit (0, 3, settings.style);
+        const int mood = juce::jlimit (0, 2, settings.mood);
+        const int loopChords = settings.loopLength <= 1 ? 1 : settings.loopLength <= 2 ? 2 : settings.loopLength <= 4 ? 4 : 8;
         juce::Random rng (Engine::mixSeed (seed, 3));
 
-        // 1. Pick a progression that works in this scale: the family's own, plus the
-        //    mode's signature ones. Dreamy leans on the mode's signature progressions.
-        std::vector<Pattern> pool;
-        for (const auto& p : isMinorFamily ? minorPatterns : majorPatterns)
-            if (patternWorks (scale, p))
-                pool.push_back (p);
-
-        std::vector<Pattern> modePool;
-        for (const auto& p : modePatterns (parent))
-            if (patternWorks (scale, p))
-                modePool.push_back (p);
-
-        Pattern pattern { 1, 1, 1, 1 };
-        const bool useModePattern = ! modePool.empty() && (pool.empty() || (settings.mood == 2 ? rng.nextFloat() < 0.6f : rng.nextFloat() < 0.2f));
-        if (useModePattern)
-            pattern = modePool[(size_t) rng.nextInt ((int) modePool.size())];
-        else if (! pool.empty())
-            pattern = pool[(size_t) rng.nextInt ((int) pool.size())];
-
-        // 2. Colour each chord of the loop by mood, only ever adding notes from the scale.
-        //    Euphoric: the odd add9, or a sus on IV or V. Dreamy: 7ths and often 9ths.
-        //    Dark: mostly plain, with the odd 7th.
-        std::vector<Chord> loop;
-        for (int degree : pattern)
+        // 1. Pick a progression from the library that works in this scale, weighted by
+        //    Style and Mood. Eight-chord loops start from a four-chord one.
+        struct Candidate
         {
-            const auto diatonic = diatonicChord (scale, degree);
-            Chord chord;
-            chord.root = pitchClass (settings.key + diatonic.rootOffset);
-            chord.quality = diatonic.quality;
+            const Entry* entry;
+            std::vector<Slot> slots;
+            float weight;
+        };
 
-            const bool canSeventh = diatonic.hasMinor7 || diatonic.hasMajor7;
-            const auto seventh = diatonic.hasMajor7 ? Seventh::major7 : Seventh::minor7;
-
-            switch (settings.mood)
+        const auto collect = [&] (int length) {
+            std::vector<Candidate> pool;
+            for (const auto& entry : entries())
             {
-                case 0: // Euphoric
-                {
-                    const float r = rng.nextFloat();
-                    if (chord.quality == Quality::major && (degree == 4 || degree == 5) && r < 0.2f)
-                        chord.quality = diatonic.hasFourth ? Quality::sus4 : (diatonic.hasSecond ? Quality::sus2 : chord.quality);
-                    else if (diatonic.hasNinth && r < 0.5f)
-                        chord.upper = Upper::ninth;
-                    break;
-                }
-                case 2: // Dreamy
-                    if (canSeventh)
-                        chord.seventh = seventh;
-                    if (diatonic.hasNinth && rng.nextFloat() < 0.5f)
-                        chord.upper = Upper::ninth;
-                    break;
-                default: // Dark
-                    if (canSeventh && rng.nextFloat() < 0.25f)
-                        chord.seventh = seventh;
-                    break;
+                auto slots = parse (entry.chords);
+                if ((int) slots.size() == length && entryFits (entry, slots, parent, minorKey))
+                    pool.push_back ({ &entry, slots, entry.moods[(size_t) mood] * entry.styles[(size_t) style] });
             }
 
-            loop.push_back (chord);
+            // Nothing suits this mood and style here? Then anything that fits the scale
+            bool anyWeight = false;
+            for (const auto& c : pool)
+                anyWeight = anyWeight || c.weight > 0.0f;
+            if (! anyWeight)
+                for (auto& c : pool)
+                    c.weight = 1.0f;
+
+            std::vector<Candidate> usable;
+            for (const auto& c : pool)
+                if (c.weight > 0.0f)
+                    usable.push_back (c);
+            return usable;
+        };
+
+        const int baseChords = juce::jmin (4, loopChords);
+        auto pool = collect (baseChords);
+        bool cutShort = false;
+        if (pool.empty() && baseChords == 2)
+        {
+            pool = collect (4); // no two-chord loop for this scale: the start of a four-chord one
+            cutShort = true;
         }
 
-        // 3. Place the loop: one held chord per bar, repeating to fill the bars.
-        //    At 2 bars the whole loop still fits, at two chords per bar.
+        std::vector<Slot> loop;
+        if (const auto* choice = pickWeighted (pool, rng))
+        {
+            loop = choice->slots;
+            if (cutShort)
+                loop.resize (2);
+            progression.patternName = juce::String::fromUTF8 (choice->entry->name);
+            progression.feel = choice->entry->feel;
+            progression.sameShape = choice->entry->sameShape;
+        }
+        else
+        {
+            loop.assign ((size_t) baseChords, Slot { 0, diatonicQuality (scale, 1) });
+            progression.patternName = "One-chord vamp";
+            progression.feel = "Hypnotic";
+        }
+
+        // 2. Fresh but not random. Dark borrows iv or bVI in a major key; otherwise,
+        //    sometimes, one chord is swapped for one that does the same job.
+        juce::StringArray changes;
+        if (! progression.sameShape && loop.size() >= 2)
+        {
+            const bool alreadyDark = std::find (loop.begin(), loop.end(), Slot { 5, Quality::minor }) != loop.end()
+                                  || std::find (loop.begin(), loop.end(), Slot { 8, Quality::major }) != loop.end();
+            const float darkRoll = rng.nextFloat(), swapRoll = rng.nextFloat();
+
+            juce::String change;
+            if (mood == 1 && ! minorKey && parent == 1 && ! alreadyDark && loop.size() >= 4 && darkRoll < 0.5f)
+                change = darken (loop);
+            if (change.isEmpty() && swapRoll < 0.3f)
+                change = swapOne (loop, 1, (int) loop.size(), minorKey, parent, rng);
+            if (change.isNotEmpty())
+                changes.add (change);
+        }
+
+        // 3. Eight chords: the four again, and second time round a turnaround home
+        //    (a common ending, when the loop starts on the home chord) or one safe swap
+        if (loopChords == 8 && loop.size() == 4)
+        {
+            auto eight = loop;
+            eight.insert (eight.end(), loop.begin(), loop.end());
+
+            juce::String change;
+            if (loop.front().offset == 0 && ! progression.sameShape)
+                change = addEnding (eight, minorKey, parent, rng);
+            if (change.isEmpty() && ! progression.sameShape)
+            {
+                change = swapOne (eight, 5, 8, minorKey, parent, rng);
+                if (change.isEmpty())
+                    change = changeNearEnd (eight, minorKey, parent);
+                if (change.isNotEmpty())
+                    change = "second time round, " + change;
+            }
+            if (change.isNotEmpty())
+                changes.add (change);
+            loop = eight;
+        }
+        progression.variation = changes.joinIntoString ("; ");
+
+        // 4. Colour each chord: Style, Mood and Soul colour, only ever adding notes
+        //    from the scale. Chord memory copies the first chord's shape to every chord.
+        auto colour = colourFor (settings);
+        if (progression.sameShape)
+            colour.seventh = 1.0f;
+
+        std::vector<Chord> chordLoop;
+        for (size_t i = 0; i < loop.size(); ++i)
+        {
+            Chord chord;
+            chord.root = pitchClass (settings.key + loop[i].offset);
+            chord.quality = loop[i].quality;
+
+            if (progression.sameShape && i > 0)
+            {
+                chord.quality = chordLoop.front().quality;
+                chord.seventh = chordLoop.front().seventh;
+                chord.upper = chordLoop.front().upper;
+            }
+            else if (i >= 4 && loop[i] == loop[i - 4])
+            {
+                chord = chordLoop[i - 4]; // second time round, the same chord sounds the same
+            }
+            else
+            {
+                colourChord (chord, loop[i], colour, scale, i == 0, rng);
+            }
+
+            chord.spread = colour.spread;
+            chordLoop.push_back (chord);
+        }
+
+        // 5. Place the loop: one held chord per bar, repeating to fill the bars. When
+        //    the loop is longer than the bars, chords get shorter, down to half a bar.
         const int bars = juce::jmax (1, settings.bars);
-        const int length = bars == 2 ? Engine::stepsPerBar / 2 : Engine::stepsPerBar;
-        const int count = progression.totalSteps() / length;
+        const int total = bars * Engine::stepsPerBar;
+        const int loopSize = (int) chordLoop.size();
+        const int length = loopSize <= bars ? Engine::stepsPerBar : juce::jmax (Engine::stepsPerBar / 2, total / loopSize);
+        const int count = juce::jmax (loopSize, total / length);
 
         for (int i = 0; i < count; ++i)
         {
-            Chord chord = loop[(size_t) (i % (int) loop.size())];
+            Chord chord = chordLoop[(size_t) (i % loopSize)];
             chord.length = length;
             progression.chords.push_back (chord);
         }

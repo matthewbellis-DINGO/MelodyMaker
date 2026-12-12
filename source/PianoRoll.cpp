@@ -56,8 +56,9 @@ void PianoRoll::updateLayout()
         totalSteps = 4 * Engine::stepsPerBar;
 
     auto area = getLocalBounds().reduced (10);
+    titleArea = area.removeFromTop (20).withTrimmedLeft (8);
     barNumberArea = area.removeFromTop (16).withTrimmedLeft (gutterWidth);
-    chordStripArea = area.removeFromTop (24).withTrimmedLeft (gutterWidth);
+    chordStripArea = area.removeFromTop (34).withTrimmedLeft (gutterWidth);
     area.removeFromTop (6);
 
     // Share the height between the visible lanes: the melody gets the most room
@@ -148,6 +149,13 @@ int PianoRoll::chordAt (juce::Point<int> position) const
     return -1;
 }
 
+juce::String PianoRoll::getTooltip()
+{
+    if (chords.isEmpty() || chords.edited || chords.feel.isEmpty() || ! titleArea.contains (getMouseXYRelative()))
+        return {};
+    return chords.patternName + ": " + chords.feel.toLowerCase();
+}
+
 void PianoRoll::mouseUp (const juce::MouseEvent& e)
 {
     if (! e.mouseWasDraggedSinceMouseDown() && onChordClicked != nullptr)
@@ -201,8 +209,15 @@ void PianoRoll::paint (juce::Graphics& g)
             juce::Justification::centredLeft,
             false);
 
-    // Chord names along the top
-    g.setFont (juce::Font (juce::FontOptions (13.0f, juce::Font::bold)));
+    // What the progression is: its numerals and name, e.g. "vi-IV-I-V | Minor start"
+    if (! chords.isEmpty())
+    {
+        g.setColour (chordColour.brighter (0.35f));
+        g.setFont (juce::Font (juce::FontOptions (14.0f)));
+        g.drawFittedText (Chords::describe (chords), titleArea, juce::Justification::centredLeft, 1, 0.75f);
+    }
+
+    // Chord names along the top, each with its numeral underneath when there's room
     for (size_t i = 0; i < chords.chords.size(); ++i)
     {
         const auto& chord = chords.chords[i];
@@ -216,8 +231,16 @@ void PianoRoll::paint (juce::Graphics& g)
             g.setColour (juce::Colours::white);
             g.drawRoundedRectangle (box, 4.0f, 1.5f);
         }
+        auto text = box.toNearestInt().reduced (4, 1);
+        if (box.getWidth() >= 30.0f)
+        {
+            g.setColour (juce::Colours::white.withAlpha (0.55f));
+            g.setFont (juce::Font (juce::FontOptions (11.0f)));
+            g.drawFittedText (Chords::numeral (chord, chords.settings.key), text.removeFromBottom (13), juce::Justification::centred, 1, 0.7f);
+        }
         g.setColour (juce::Colours::white.withAlpha (0.9f));
-        g.drawFittedText (Chords::name (chord), box.toNearestInt().reduced (4, 0), juce::Justification::centred, 1, 0.7f);
+        g.setFont (juce::Font (juce::FontOptions (13.0f, juce::Font::bold)));
+        g.drawFittedText (Chords::name (chord), text, juce::Justification::centred, 1, 0.7f);
     }
 
     if (lanes.empty())

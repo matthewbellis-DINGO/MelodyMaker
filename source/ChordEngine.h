@@ -37,6 +37,15 @@ namespace Chords
         int scale = 1;             // the scale actually used (From mood resolved)
         juce::int64 seed = 0;
         bool edited = false;       // changed in the chord editor since it was written
+
+        // Where it came from, for the chord strip: e.g. "Minor start", "Wistful, emotional"
+        // and "V swapped for bVII". Empty for blank starts and older projects.
+        juce::String patternName, feel, variation;
+
+        // "Chord memory" (deep house): every chord is the first chord's shape moved to a
+        // new root, so every note moves the same distance.
+        bool sameShape = false;
+
         std::vector<Chord> chords;
 
         // Whole bars: the end of the last chord, rounded up to a bar line.
@@ -55,6 +64,22 @@ namespace Chords
     std::vector<int> intervals (const Chord&);       // semitones above the root, low to high
     juce::String name (const Chord&);                 // e.g. "Am", "Fmaj7", "G7", "Cadd9", "Bm7b5"
     const std::vector<int>& parentScale (int scale);  // the 7-note scale chords are built from
+
+    // Roman numeral for the chord in a key: "vi", "IV", "bVII", "ii dim", "Vsus"
+    juce::String numeral (const Chord&, int key);
+
+    // How many chords before the progression repeats (all of them if it never does)
+    int loopLength (const Progression&);
+
+    // The loop's numerals, e.g. "vi-IV-I-V". Long progressions end in "..."
+    juce::String numerals (const Progression&);
+
+    // What the chord strip says: numerals, name and any swap, e.g.
+    // "I-bVII-vi-IV | Four chords, V swapped for bVII". Edited progressions show numerals only.
+    juce::String describe (const Progression&);
+
+    // Borrowed: the chord's root, 3rd or 5th is outside the scale (bVII or iv in a major key)
+    bool isBorrowed (const Chord&, int key, int scale);
 
     // Chooses the notes for a chord so each note moves as little as possible from
     // the previous chord, like a keys player would. Empty previous = the first chord.
@@ -75,13 +100,23 @@ namespace Chords
     {
         int root = 0;
         Quality quality = Quality::major;
-        juce::String numeral; // e.g. "IV", "vi", "vii°"
+        juce::String numeral; // e.g. "IV", "vi", "vii dim"
     };
     std::vector<DiatonicOption> diatonicChords (int key, int scale);
 
     Chord homeChord (int key, int scale); // the I (or i) chord, one bar long
 
     int bassNote (const Chord&); // the root, between C2 and B2 (MIDI 36 to 47)
+
+    // The progression library suggestions start from (see the plan's Chord research tab)
+    struct LibraryEntry
+    {
+        juce::String name, numerals, feel;
+        bool minorKey = false;  // its home chord is minor
+        int length = 4;         // chords in the loop
+        bool sameShape = false;
+    };
+    std::vector<LibraryEntry> library();
 
     Progression generate (const Engine::Settings& settings, juce::int64 seed);
 

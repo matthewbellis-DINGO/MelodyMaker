@@ -1,17 +1,21 @@
 #include <ChordEngine.h>
 #include <Params.h>
 #include <catch2/catch_test_macros.hpp>
+#include <map>
 #include <set>
 
 namespace
 {
-    Engine::Settings makeSettings (int bars, int key, int scaleChoice, int mood)
+    Engine::Settings makeSettings (int bars, int key, int scaleChoice, int mood, int style = 1, int loopLength = 4, bool soul = false)
     {
         Engine::Settings s;
         s.bars = bars;
         s.key = key;
         s.scaleChoice = scaleChoice;
         s.mood = mood;
+        s.style = style;
+        s.loopLength = loopLength;
+        s.soul = soul;
         return s;
     }
 
@@ -25,20 +29,28 @@ namespace
         return c;
     }
 
-    // Runs a check over lots of settings and seeds. Returns how many progressions failed it.
+    juce::String utf8 (const char* text) { return juce::String::fromUTF8 (text); }
+
+    // Runs a check over lots of settings and seeds: every scale, mood, style, loop
+    // length and Soul colour. Returns how many progressions failed it.
     template <typename Check>
     int countFailures (Check check)
     {
         int failures = 0;
         for (int scaleChoice = 0; scaleChoice < Engine::numScaleChoices; ++scaleChoice)
-            for (int key = 0; key < 12; ++key)
+            for (int key : { 0, 9 })
                 for (int mood = 0; mood < 3; ++mood)
-                    for (int bars : { 2, 4, 16 })
-                        for (juce::int64 seed : { 1, 2, 3, 4 })
-                            if (! check (Chords::generate (makeSettings (bars, key, scaleChoice, mood), seed)))
-                                ++failures;
+                    for (int style = 0; style < 4; ++style)
+                        for (int loop : { 1, 2, 4, 8 })
+                            for (bool soul : { false, true })
+                                for (int bars : { 2, 16 })
+                                    for (juce::int64 seed : { 1, 2 })
+                                        if (! check (Chords::generate (makeSettings (bars, key, scaleChoice, mood, style, loop, soul), seed)))
+                                            ++failures;
         return failures;
     }
+
+    bool isMajorKeyScale (int scale) { return Chords::parentScale (scale)[2] == 4; }
 }
 
 TEST_CASE ("Chord names", "[chords]")
@@ -68,24 +80,105 @@ TEST_CASE ("Chord notes", "[chords]")
     CHECK ((Chords::intervals (makeChord (0, Q::major, Chords::Seventh::major7, Chords::Upper::ninth)) == std::vector<int> { 0, 4, 7, 11, 14 }));
 }
 
-TEST_CASE ("Every chord note is in the key's scale", "[chords]")
+TEST_CASE ("Numerals name each chord's job in the key", "[chords][strip]")
+{
+    using Q = Chords::Quality;
+
+    // C major
+    CHECK (Chords::numeral (makeChord (0, Q::major), 0) == "I");
+    CHECK (Chords::numeral (makeChord (9, Q::minor), 0) == "vi");
+    CHECK (Chords::numeral (makeChord (10, Q::major), 0) == utf8 ("\xe2\x99\xadVII"));
+    CHECK (Chords::numeral (makeChord (5, Q::minor), 0) == "iv");
+    CHECK (Chords::numeral (makeChord (11, Q::diminished), 0) == utf8 ("vii\xc2\xb0"));
+    CHECK (Chords::numeral (makeChord (7, Q::sus4), 0) == "Vsus");
+
+    // A minor: same chords, different jobs
+    CHECK (Chords::numeral (makeChord (9, Q::minor), 9) == "i");
+    CHECK (Chords::numeral (makeChord (5, Q::major), 9) == utf8 ("\xe2\x99\xadVI"));
+    CHECK (Chords::numeral (makeChord (4, Q::major), 9) == "V");
+}
+
+TEST_CASE ("Every suggestion is a named progression from the library", "[chords][strip]")
 {
     const int failures = countFailures ([] (const Chords::Progression& p) {
+        const auto text = Chords::describe (p);
+        return p.patternName.isNotEmpty() && p.feel.isNotEmpty() && text.contains (p.patternName) && text.startsWith (Chords::numerals (p));
+    });
+    CHECK (failures == 0);
+
+    // The strip reads like "vi-IV-I-V | Minor start"
+    auto p = Chords::generate (makeSettings (4, 0, 1, 0), 1);
+    p.patternName = "Minor start";
+    p.variation = {};
+    p.chords.clear();
+    for (auto [root, quality] : std::initializer_list<std::pair<int, Chords::Quality>> { { 9, Chords::Quality::minor }, { 5, Chords::Quality::major }, { 0, Chords::Quality::major }, { 7, Chords::Quality::major } })
+        p.chords.push_back (makeChord (root, quality));
+    CHECK (Chords::describe (p) == utf8 ("vi\xe2\x80\x93IV\xe2\x80\x93I\xe2\x80\x93V \xc2\xb7 Minor start"));
+
+    // Once edited, only the numerals: the name may not fit any more
+    p.edited = true;
+    CHECK (Chords::describe (p) == utf8 ("vi\xe2\x80\x93IV\xe2\x80\x93I\xe2\x80\x93V"));
+
+    // Every library entry has a name, a feel and chords
+    for (const auto& entry : Chords::library())
+    {
+        CHECK (entry.name.isNotEmpty());
+        CHECK (entry.feel.isNotEmpty());
+        CHECK ((entry.length == 1 || entry.length == 2 || entry.length == 4));
+    }
+}
+
+TEST_CASE ("Chords stay in the scale, apart from the borrowed chords songs use", "[chords]")
+{
+    const juce::StringArray majorBorrows { utf8 ("\xe2\x99\xadVII"), utf8 ("\xe2\x99\xadVI"), "iv", utf8 ("\xe2\x99\xadIII"), "III", "VI" };
+    const juce::StringArray minorBorrows { "V" };
+
+    const int failures = countFailures ([&] (const Chords::Progression& p) {
+        if (p.sameShape)
+            return true; // chord memory moves one shape around: checked separately
+
         const auto& scale = Chords::parentScale (p.scale);
+        const bool plainScale = Chords::parentScale (p.scale) == Engine::scaleIntervals (1) || Chords::parentScale (p.scale) == Engine::scaleIntervals (5);
+        int borrowed = 0;
+
         for (const auto& chord : p.chords)
-            for (int pitch : chord.voicing)
-            {
+        {
+            auto inScale = [&] (int pitch) {
                 const int degree = ((pitch - p.settings.key) % 12 + 12) % 12;
-                if (std::find (scale.begin(), scale.end(), degree) == scale.end())
+                return std::find (scale.begin(), scale.end(), degree) != scale.end();
+            };
+
+            if (Chords::isBorrowed (chord, p.settings.key, p.scale))
+            {
+                // Only the plain major and minor scales borrow, and only the usual chords
+                const auto numeral = Chords::numeral (chord, p.settings.key).replace ("sus", ""); // a sus does the same job
+                const auto& allowed = isMajorKeyScale (p.scale) ? majorBorrows : minorBorrows;
+                if (! plainScale || ! allowed.contains (numeral))
                     return false;
+                ++borrowed;
+
+                // Colour notes still come from the scale
+                const auto tones = Chords::intervals (chord);
+                for (int tone : tones)
+                    if (tone > 7 && ! inScale (chord.root + tone))
+                        return false;
             }
-        return true;
+            else
+            {
+                for (int pitch : chord.voicing)
+                    if (! inScale (pitch))
+                        return false;
+            }
+        }
+
+        // Borrowed chords are the spice, not the meal: at most half the chords
+        return borrowed * 2 <= (int) p.chords.size();
     });
 
     CHECK (failures == 0);
 }
 
-TEST_CASE ("Suggestions use major and minor chords, filling the bars", "[chords]")
+TEST_CASE ("Suggestions use major, minor and sus chords, filling the bars", "[chords]")
 {
     const int failures = countFailures ([] (const Chords::Progression& p) {
         int end = 0;
@@ -93,11 +186,11 @@ TEST_CASE ("Suggestions use major and minor chords, filling the bars", "[chords]
         {
             if (chord.quality == Chords::Quality::diminished || chord.quality == Chords::Quality::augmented)
                 return false;
-            if (chord.start != end || chord.length <= 0 || chord.voicing.empty())
+            if (chord.start != end || chord.length < Engine::stepsPerBar / 2 || chord.voicing.empty())
                 return false;
             end = chord.start + chord.length;
         }
-        return ! p.chords.empty() && end == p.totalSteps();
+        return ! p.chords.empty() && end == p.totalSteps() && p.totalSteps() >= p.settings.bars * Engine::stepsPerBar;
     });
 
     CHECK (failures == 0);
@@ -120,17 +213,100 @@ TEST_CASE ("One held chord per bar, a 4-chord loop repeating", "[chords]")
     CHECK (two.chords[0].length == Engine::stepsPerBar / 2);
 }
 
+TEST_CASE ("Loop sets how many chords play before the progression repeats", "[chords]")
+{
+    std::map<int, int> eightChordLoops;
+    for (int loop : { 1, 2, 4, 8 })
+        for (int scaleChoice = 0; scaleChoice < Engine::numScaleChoices; ++scaleChoice)
+            for (int mood = 0; mood < 3; ++mood)
+                for (int style = 0; style < 4; ++style)
+                    for (juce::int64 seed = 1; seed <= 3; ++seed)
+                    {
+                        const auto p = Chords::generate (makeSettings (16, 2, scaleChoice, mood, style, loop), seed);
+                        REQUIRE (p.chords.size() == 16);
+                        const int period = Chords::loopLength (p);
+
+                        if (loop == 8)
+                        {
+                            CHECK ((period == 8 || period == 4)); // 4 if nothing could change second time round
+                            eightChordLoops[period]++;
+                        }
+                        else
+                        {
+                            CHECK (period == loop);
+                        }
+                    }
+
+    // Nearly every 8-chord loop changes second time round
+    CHECK (eightChordLoops[8] > 9 * eightChordLoops[4]);
+
+    // 8 chords in 4 bars: two per bar. In 2 bars they don't fit, so the progression grows to 4
+    CHECK (Chords::generate (makeSettings (4, 0, 1, 0, 1, 8), 3).chords.size() == 8);
+    const auto tight = Chords::generate (makeSettings (2, 0, 1, 0, 1, 8), 3);
+    CHECK (tight.chords.size() == 8);
+    CHECK (tight.totalSteps() == 4 * Engine::stepsPerBar);
+}
+
+TEST_CASE ("Eight-chord loops come home with an ending songs use most", "[chords]")
+{
+    const juce::StringArray endings { utf8 ("IV\xe2\x80\x93V"), utf8 ("V\xe2\x80\x93IV"), utf8 ("\xe2\x99\xadVII\xe2\x80\x93IV") };
+    int checked = 0;
+
+    for (juce::int64 seed = 1; seed <= 60; ++seed)
+    {
+        const auto p = Chords::generate (makeSettings (8, 0, 1, 0, 1, 8), seed);
+        if (Chords::numeral (p.chords[0], 0) != "I" || ! p.variation.contains ("ends"))
+            continue;
+
+        juce::String last = Chords::numeral (p.chords[6], 0) + utf8 ("\xe2\x80\x93") + Chords::numeral (p.chords[7], 0);
+        last = last.replace ("sus", ""); // a sus is still the same chord's job
+        CHECK (endings.contains (last));
+        ++checked;
+    }
+    CHECK (checked >= 10);
+}
+
+TEST_CASE ("Swaps keep each chord's job", "[chords]")
+{
+    // Safe swaps and Dark's borrowed chords, both ways round
+    const std::set<std::pair<juce::String, juce::String>> jobs {
+        { "I", "vi" }, { "IV", "ii" }, { "V", utf8 ("\xe2\x99\xadVII") },                                  // major
+        { "IV", "iv" }, { "V", utf8 ("\xe2\x99\xadVI") },                                                  // Dark
+        { "i", utf8 ("\xe2\x99\xadIII") }, { "iv", utf8 ("\xe2\x99\xadVI") }, { utf8 ("\xe2\x99\xadVII"), "v" }, // minor
+    };
+
+    int swaps = 0;
+    const int failures = countFailures ([&] (const Chords::Progression& p) {
+        for (auto change : juce::StringArray::fromTokens (p.variation, ";", {}))
+        {
+            if (! change.contains ("swapped for"))
+                continue;
+            change = change.fromLastOccurrenceOf (",", false, false).trim();
+            const auto from = change.upToFirstOccurrenceOf (" swapped for ", false, false).trim();
+            const auto to = change.fromFirstOccurrenceOf (" swapped for ", false, false).trim();
+            ++swaps;
+            if (jobs.count ({ from, to }) == 0 && jobs.count ({ to, from }) == 0)
+                return false;
+        }
+        return true;
+    });
+
+    CHECK (failures == 0);
+    CHECK (swaps > 100);
+}
+
 TEST_CASE ("Voices move smoothly and stay in range", "[chords]")
 {
     const int failures = countFailures ([] (const Chords::Progression& p) {
         for (size_t i = 0; i < p.chords.size(); ++i)
         {
             const auto& notes = p.chords[i].voicing;
-            if (notes.front() < 43 || notes.back() > 79 || notes.back() - notes.front() > 16)
+            const int widest = p.chords[i].spread ? 24 : 16;
+            if (notes.front() < 40 || notes.back() > 84 || notes.back() - notes.front() > widest)
                 return false;
 
-            if (i == 0)
-                continue;
+            if (i == 0 || p.sameShape)
+                continue; // chord memory moves in parallel instead: tested below
 
             for (int note : notes)
             {
@@ -145,6 +321,32 @@ TEST_CASE ("Voices move smoothly and stay in range", "[chords]")
     });
 
     CHECK (failures == 0);
+}
+
+TEST_CASE ("Chord memory moves one shape around", "[chords]")
+{
+    int found = 0;
+    for (juce::int64 seed = 1; seed <= 200 && found < 5; ++seed)
+    {
+        const auto p = Chords::generate (makeSettings (8, 0, 5, 2, 2), seed); // C minor, Dreamy, Deep house
+        if (! p.sameShape)
+            continue;
+        ++found;
+
+        const auto shape = Chords::intervals (p.chords[0]);
+        for (size_t i = 1; i < p.chords.size(); ++i)
+        {
+            CHECK ((Chords::intervals (p.chords[i]) == shape));
+
+            // Every note moves the same distance
+            const auto& a = p.chords[i - 1].voicing;
+            const auto& b = p.chords[i].voicing;
+            REQUIRE (a.size() == b.size());
+            for (size_t n = 1; n < a.size(); ++n)
+                CHECK (b[n] - a[n] == b[0] - a[0]);
+        }
+    }
+    CHECK (found >= 3);
 }
 
 TEST_CASE ("Same seed, same chords. Different seeds, different chords", "[chords]")
@@ -177,6 +379,102 @@ TEST_CASE ("Moods colour the chords", "[chords]")
 
     CHECK (dreamySevenths > total * 3 / 4); // Dreamy: nearly always 7ths
     CHECK (darkSevenths < total / 2);       // Dark: mostly plain
+}
+
+TEST_CASE ("Dark leans on minor chords, even in a major key", "[chords]")
+{
+    int darkMinor = 0, euphoricMinor = 0, total = 0, startsOnVi = 0, borrows = 0;
+    for (juce::int64 seed = 1; seed <= 60; ++seed)
+    {
+        const auto dark = Chords::generate (makeSettings (4, 0, 1, 1, 0), seed); // C major, Dark, Pop
+        const auto euphoric = Chords::generate (makeSettings (4, 0, 1, 0, 0), seed);
+
+        for (size_t i = 0; i < 4; ++i)
+        {
+            darkMinor += dark.chords[i].quality == Chords::Quality::minor ? 1 : 0;
+            euphoricMinor += euphoric.chords[i].quality == Chords::Quality::minor ? 1 : 0;
+            const auto n = Chords::numeral (dark.chords[i], 0);
+            borrows += (n == "iv" || n == utf8 ("\xe2\x99\xadVI")) ? 1 : 0;
+        }
+        startsOnVi += Chords::numeral (dark.chords[0], 0) == "vi" ? 1 : 0;
+        total += 4;
+    }
+
+    CHECK (darkMinor > euphoricMinor + total / 10);
+    CHECK (startsOnVi >= 10);
+    CHECK (borrows >= 10);
+}
+
+TEST_CASE ("Style changes the progressions and the sound", "[chords]")
+{
+    auto countOver = [] (int style, int scaleChoice, auto test) {
+        int yes = 0, total = 0;
+        for (juce::int64 seed = 1; seed <= 40; ++seed)
+            for (int mood = 0; mood < 3; ++mood)
+                for (const auto& chord : Chords::generate (makeSettings (4, 0, scaleChoice, mood, style), seed).chords)
+                {
+                    yes += test (chord) ? 1 : 0;
+                    ++total;
+                }
+        return (float) yes / (float) total;
+    };
+
+    const auto hasSeventh = [] (const Chords::Chord& c) { return c.seventh != Chords::Seventh::none; };
+    const auto isSus = [] (const Chords::Chord& c) { return c.quality == Chords::Quality::sus2 || c.quality == Chords::Quality::sus4; };
+    const auto isAdd9 = [] (const Chords::Chord& c) { return c.seventh == Chords::Seventh::none && c.upper == Chords::Upper::ninth; };
+
+    CHECK (countOver (2, 1, hasSeventh) > 0.8f); // Deep house: m7, m9 and maj7
+    CHECK (countOver (0, 1, hasSeventh) < 0.5f); // Pop: mostly triads (Dreamy still adds 7ths)
+    CHECK (countOver (1, 1, isAdd9) > 0.15f);    // House: add9s
+    CHECK (countOver (3, 5, isSus) > 0.08f);     // Trance: sus chords
+    CHECK (countOver (3, 5, [] (const Chords::Chord& c) { return c.spread; }) == 1.0f); // and spread wide
+
+    // Each style favours its own progressions
+    std::map<int, std::set<juce::String>> names;
+    std::map<int, int> chordMemory;
+    for (int style = 0; style < 4; ++style)
+        for (juce::int64 seed = 1; seed <= 60; ++seed)
+        {
+            const auto p = Chords::generate (makeSettings (4, 0, 5, 2, style), seed); // C minor, Dreamy
+            names[style].insert (p.patternName);
+            chordMemory[style] += p.sameShape ? 1 : 0;
+        }
+
+    CHECK (chordMemory[2] >= 5); // deep house's chord memory
+    CHECK (chordMemory[0] == 0);
+    CHECK (chordMemory[3] == 0);
+    CHECK (names[0] != names[2]);
+}
+
+TEST_CASE ("Soul colour puts 7ths and 9ths on every chord", "[chords]")
+{
+    int chords = 0, sevenths = 0, ninths = 0, canHaveSeventh = 0;
+    for (int scaleChoice = 1; scaleChoice < Engine::numScaleChoices; ++scaleChoice)
+        for (int style = 0; style < 4; ++style)
+            for (juce::int64 seed = 1; seed <= 6; ++seed)
+            {
+                const auto p = Chords::generate (makeSettings (4, 0, scaleChoice, 0, style, 4, true), seed);
+                for (const auto& chord : p.chords)
+                {
+                    if (Chords::isBorrowed (chord, 0, p.scale))
+                        continue; // borrowed chords only take colour notes from the scale
+                    ++chords;
+                    sevenths += chord.seventh != Chords::Seventh::none ? 1 : 0;
+
+                    // The scale has a 7th for nearly every chord (not for i in harmonic minor)
+                    const auto& scale = Chords::parentScale (p.scale);
+                    auto inScale = [&] (int semitones) { return std::find (scale.begin(), scale.end(), ((chord.root + semitones) % 12 + 12) % 12) != scale.end(); };
+                    const bool major = chord.quality == Chords::Quality::major;
+                    canHaveSeventh += (major && (inScale (11) || inScale (10))) || (! major && inScale (10)) ? 1 : 0;
+                    ninths += chord.upper == Chords::Upper::ninth ? 1 : 0;
+                    CHECK (chord.quality != Chords::Quality::sus2);
+                    CHECK (chord.quality != Chords::Quality::sus4);
+                }
+            }
+
+    CHECK (sevenths == canHaveSeventh);
+    CHECK (sevenths > chords * 9 / 10);
+    CHECK (ninths > chords * 6 / 10);
 }
 
 TEST_CASE ("Bass notes are each chord's root, low", "[chords]")
@@ -260,15 +558,18 @@ TEST_CASE ("Octave and spread change only that chord", "[chords][editor]")
 
 TEST_CASE ("Revoicing an untouched progression changes nothing", "[chords][editor]")
 {
-    Engine::Settings settings;
-    settings.bars = 8;
-    settings.key = 5;
-    settings.mood = 2;
-    auto p = Chords::generate (settings, 99);
-    const auto original = p;
-    Chords::relayout (p);
-    Chords::revoice (p);
-    CHECK ((p.chords == original.chords));
+    for (int style = 0; style < 4; ++style)
+    {
+        auto settings = makeSettings (8, 5, 5, 2, style);
+        for (juce::int64 seed : { 99, 100, 101 })
+        {
+            auto p = Chords::generate (settings, seed);
+            const auto original = p;
+            Chords::relayout (p);
+            Chords::revoice (p);
+            CHECK ((p.chords == original.chords));
+        }
+    }
 }
 
 TEST_CASE ("Adding chords makes the progression longer, in whole bars", "[chords][editor]")

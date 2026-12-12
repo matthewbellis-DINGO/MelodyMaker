@@ -406,6 +406,9 @@ Engine::Settings PluginProcessor::currentSettings() const
     settings.scaleChoice = (int) value (Params::scale);
     settings.mood = (int) value (Params::mood);
     settings.busyness = (float) juce::roundToInt (value (Params::busyness)) / 100.0f;
+    settings.style = (int) value (Params::style);
+    settings.loopLength = Params::loopChoices[(int) value (Params::loopLength)].getIntValue();
+    settings.soul = value (Params::soul) > 0.5f;
     return settings;
 }
 
@@ -422,6 +425,9 @@ juce::ValueTree PluginProcessor::melodyToTree (const Engine::Melody& m)
     tree.setProperty ("scaleChoice", m.settings.scaleChoice, nullptr);
     tree.setProperty ("mood", m.settings.mood, nullptr);
     tree.setProperty ("busyness", juce::roundToInt (m.settings.busyness * 100.0f), nullptr); // whole %
+    tree.setProperty ("style", m.settings.style, nullptr);
+    tree.setProperty ("loopLength", m.settings.loopLength, nullptr);
+    tree.setProperty ("soul", m.settings.soul, nullptr);
     tree.setProperty ("scale", m.scale, nullptr);
     tree.setProperty ("seed", m.seed, nullptr);
     tree.setProperty ("lowestPitch", m.lowestPitch, nullptr);
@@ -451,6 +457,13 @@ juce::ValueTree PluginProcessor::chordsToTree (const Chords::Progression& p)
     tree.setProperty ("scale", p.scale, nullptr);
     tree.setProperty ("seed", p.seed, nullptr);
     tree.setProperty ("edited", p.edited, nullptr);
+    tree.setProperty ("style", p.settings.style, nullptr);
+    tree.setProperty ("loopLength", p.settings.loopLength, nullptr);
+    tree.setProperty ("soul", p.settings.soul, nullptr);
+    tree.setProperty ("pattern", p.patternName, nullptr);
+    tree.setProperty ("feel", p.feel, nullptr);
+    tree.setProperty ("variation", p.variation, nullptr);
+    tree.setProperty ("sameShape", p.sameShape, nullptr);
 
     for (const auto& chord : p.chords)
     {
@@ -487,6 +500,15 @@ Chords::Progression PluginProcessor::treeToChords (const juce::ValueTree& tree)
     p.seed = (juce::int64) tree.getProperty ("seed", 0);
     p.edited = tree.getProperty ("edited", false);
 
+    // Saved from v0.0.9 (stage 6b). Older projects get the defaults and no name.
+    p.settings.style = tree.getProperty ("style", Params::defaultStyleIndex);
+    p.settings.loopLength = tree.getProperty ("loopLength", 4);
+    p.settings.soul = tree.getProperty ("soul", false);
+    p.patternName = tree.getProperty ("pattern").toString();
+    p.feel = tree.getProperty ("feel").toString();
+    p.variation = tree.getProperty ("variation").toString();
+    p.sameShape = tree.getProperty ("sameShape", false);
+
     for (const auto& child : tree)
     {
         if (! child.hasType ("Chord"))
@@ -521,6 +543,9 @@ Engine::Melody PluginProcessor::treeToMelody (const juce::ValueTree& tree)
     m.settings.scaleChoice = tree.getProperty ("scaleChoice", 0);
     m.settings.mood = tree.getProperty ("mood", 0);
     m.settings.busyness = (float) (int) tree.getProperty ("busyness", 50) / 100.0f;
+    m.settings.style = tree.getProperty ("style", Params::defaultStyleIndex);
+    m.settings.loopLength = tree.getProperty ("loopLength", 4);
+    m.settings.soul = tree.getProperty ("soul", false);
     m.scale = tree.getProperty ("scale", 1);
     m.seed = (juce::int64) tree.getProperty ("seed", 0);
     m.lowestPitch = tree.getProperty ("lowestPitch", 55);

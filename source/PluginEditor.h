@@ -6,8 +6,9 @@
 #include "ChordPanel.h"
 
 //==============================================================================
-// Stage 6: the settings, New chords / Start blank / New melody, the idea's name,
-// three drag handles, lane toggles, the lanes, and the chord editor panel.
+// Stage 6b: the settings (with Style and Loop), New chords / Start blank / Soul colour /
+// New melody, the idea's name, three drag handles, lane toggles, the lanes (the chord
+// strip names the progression), and the chord editor panel.
 class PluginEditor : public juce::AudioProcessorEditor,
                      private juce::ChangeListener,
                      private juce::Timer
@@ -23,6 +24,7 @@ public:
 private:
     using ComboAttachment = juce::AudioProcessorValueTreeState::ComboBoxAttachment;
     using SliderAttachment = juce::AudioProcessorValueTreeState::SliderAttachment;
+    using ButtonAttachment = juce::AudioProcessorValueTreeState::ButtonAttachment;
     enum class DragKind { chords, melody, bass };
 
     void setUpLabel (juce::Label& label, const juce::String& text);
@@ -39,11 +41,12 @@ private:
     // access the processor object that created it.
     PluginProcessor& processorRef;
 
-    juce::Label barsLabel, keyLabel, scaleLabel, moodLabel, octaveLabel, busynessLabel;
-    juce::ComboBox barsBox, keyBox, scaleBox, moodBox, octaveBox;
+    juce::Label barsLabel, keyLabel, scaleLabel, moodLabel, styleLabel, loopLabel, octaveLabel, busynessLabel;
+    juce::ComboBox barsBox, keyBox, scaleBox, moodBox, styleBox, loopBox, octaveBox;
     juce::Slider busynessSlider { juce::Slider::LinearHorizontal, juce::Slider::TextBoxRight };
 
     juce::TextButton newChordsButton { "New chords" }, startBlankButton { "Start blank" }, newMelodyButton { "New melody" };
+    juce::TextButton soulButton { "Soul colour" };
     juce::TextEditor nameEditor;
     DragButton dragChords { "Drag chords", "Drag onto a track to drop the chords in as a MIDI clip" };
     DragButton dragMelody { "Drag melody", "Drag onto a track to drop the melody in as a MIDI clip" };
@@ -56,8 +59,9 @@ private:
 
     // Attachments keep each control and its setting in sync.
     // Declared after the controls, so they're destroyed first.
-    std::unique_ptr<ComboAttachment> barsAttachment, keyAttachment, scaleAttachment, moodAttachment, octaveAttachment;
+    std::unique_ptr<ComboAttachment> barsAttachment, keyAttachment, scaleAttachment, moodAttachment, styleAttachment, loopAttachment, octaveAttachment;
     std::unique_ptr<SliderAttachment> busynessAttachment;
+    std::unique_ptr<ButtonAttachment> soulAttachment;
 
     Engine::Melody shownMelody;
     Chords::Progression shownChords;

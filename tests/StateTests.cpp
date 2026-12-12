@@ -28,6 +28,9 @@ TEST_CASE ("Settings start at the planned defaults", "[state]")
     CHECK (Params::moodChoices[(int) get (plugin, Params::mood)] == "Euphoric");
     CHECK (get (plugin, Params::busyness) == 50.0f);
     CHECK (Params::octaveChoices[(int) get (plugin, Params::octave)] == "0");
+    CHECK (Params::styleChoices[(int) get (plugin, Params::style)] == "House");
+    CHECK (Params::loopChoices[(int) get (plugin, Params::loopLength)] == "4");
+    CHECK (get (plugin, Params::soul) == 0.0f);
     CHECK (plugin.getMelody().isEmpty());
 }
 
@@ -40,6 +43,9 @@ TEST_CASE ("Settings survive saving and reopening", "[state]")
     set (original, Params::mood, 1.0f);      // Dark
     set (original, Params::busyness, 80.0f); // 80%
     set (original, Params::octave, 5.0f);    // +2
+    set (original, Params::style, 2.0f);     // Deep house
+    set (original, Params::loopLength, 3.0f); // 8 chords
+    set (original, Params::soul, 1.0f);      // Soul colour on
 
     // What the DAW does when it saves the project...
     juce::MemoryBlock saved;
@@ -56,6 +62,36 @@ TEST_CASE ("Settings survive saving and reopening", "[state]")
     CHECK (Params::moodChoices[(int) get (reopened, Params::mood)] == "Dark");
     CHECK (get (reopened, Params::busyness) == 80.0f);
     CHECK (Params::octaveChoices[(int) get (reopened, Params::octave)] == "+2");
+    CHECK (Params::styleChoices[(int) get (reopened, Params::style)] == "Deep house");
+    CHECK (Params::loopChoices[(int) get (reopened, Params::loopLength)] == "8");
+    CHECK (get (reopened, Params::soul) == 1.0f);
+
+    const auto settings = reopened.currentSettings();
+    CHECK (settings.style == 2);
+    CHECK (settings.loopLength == 8);
+    CHECK (settings.soul);
+}
+
+TEST_CASE ("Style, Loop and Soul colour change the chords, not the melody", "[state][chords][melody]")
+{
+    PluginProcessor plugin;
+    plugin.generateMelody();
+    const auto melody = plugin.getMelody();
+
+    set (plugin, Params::style, 3.0f);      // Trance
+    set (plugin, Params::loopLength, 0.0f); // 1 chord
+    set (plugin, Params::soul, 1.0f);
+
+    // No "press New melody" hint for chord-only settings
+    CHECK (plugin.currentSettings().sameForMelody (melody.settings));
+    CHECK (! (plugin.currentSettings() == melody.settings));
+
+    plugin.generateChords();
+    const auto p = plugin.getProgression();
+    CHECK (p.settings.style == 3);
+    CHECK (Chords::loopLength (p) == 1);
+    for (const auto& chord : p.chords)
+        CHECK (chord.spread); // Trance spreads its chords wide
 }
 
 TEST_CASE ("The melody survives saving and reopening", "[state][melody]")
@@ -153,6 +189,12 @@ TEST_CASE ("Chords survive saving and reopening", "[state][chords]")
     CHECK (after.scale == before.scale);
     CHECK ((after.settings == before.settings));
     CHECK ((after.chords == before.chords));
+    CHECK (after.patternName.isNotEmpty());
+    CHECK (after.patternName == before.patternName);
+    CHECK (after.feel == before.feel);
+    CHECK (after.variation == before.variation);
+    CHECK (after.sameShape == before.sameShape);
+    CHECK (Chords::describe (after) == Chords::describe (before));
     CHECK ((reopened.getMelody().notes == original.getMelody().notes));
     CHECK (reopened.getMelodyName() == original.getMelodyName());
 }
